@@ -21,8 +21,8 @@ struct PopoverView: View {
                     Text("대화 주제 판단 중…").font(.caption).foregroundColor(.secondary)
                 }
                 if tracker.urlPermissionDenied { permissionBox }
-                if !WindowTitle.isTrusted && s.otherItems.contains(where: { $0.label.hasSuffix("(대화 제목 확인 불가)") }) {
-                    accessibilityBox
+                if !ScreenAccess.granted && s.otherItems.contains(where: { $0.label.hasSuffix("(대화 제목 확인 불가)") }) {
+                    screenBox
                 }
                 TimelineBar(blocks: store.today.map {
                     TimeBlock(start: $0.start, end: $0.end,
@@ -32,6 +32,8 @@ struct PopoverView: View {
                 if !s.researchItems.isEmpty { researchItems(s) }
                 if !s.otherItems.isEmpty { otherItems(s) }
                 WeekChart(week: w)
+                Text(verbatim: "오늘 화면 읽기 \(store.screenReadsToday)번 · AI 판단 \(store.titleJudgmentsToday)번")
+                    .font(.caption2).foregroundColor(.secondary)
                 Divider()
                 footer
             }
@@ -57,15 +59,13 @@ struct PopoverView: View {
         .cornerRadius(8)
     }
 
-    private var accessibilityBox: some View {
+    private var screenBox: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Claude·ChatGPT 앱의 대화 제목을 읽지 못해서 앱에서 한 대화는 연구로 세지 않고 있어요. 시스템 설정 › 개인정보 보호 및 보안 › 손쉬운 사용에서 ResearchTimer를 켜 주세요.")
+            Text("AI 앱의 대화 제목을 읽지 못해서 앱에서 한 대화는 연구로 세지 않고 있어요. 시스템 설정 › 개인정보 보호 및 보안 › 화면 및 시스템 오디오 기록에서 ResearchTimer를 켠 뒤 앱을 다시 켜 주세요.")
                 .font(.caption)
                 .fixedSize(horizontal: false, vertical: true)
             Button("시스템 설정 열기") {
-                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-                    NSWorkspace.shared.open(url)
-                }
+                if let url = ScreenAccess.settingsURL { NSWorkspace.shared.open(url) }
             }
             .font(.caption)
         }
@@ -381,16 +381,30 @@ struct SettingsView: View {
             Section("AI 대화") {
                 Toggle("대화마다 주제를 보고 연구인지 판단", isOn: $store.rules.judgeAITitles)
                 Text(OnDeviceModel.statusText).font(.caption).foregroundColor(.secondary)
-                if !WindowTitle.isTrusted {
+                Toggle("창 제목으로 모를 때 화면 맨 위 제목 줄 읽기", isOn: $store.rules.readScreen)
+                Text("AI 앱 창의 맨 위 제목 줄만, 바뀌었을 때 Mac 안에서 글자로 읽어요. 캡처한 화면은 메모리에서 바로 버리고 저장하거나 보내지 않아요.")
+                    .font(.caption).foregroundColor(.secondary)
+                if !HeaderReader.supported {
+                    Text("macOS 14 이상에서만 쓸 수 있어요.").font(.caption).foregroundColor(.secondary)
+                } else if !ScreenAccess.granted {
                     HStack {
-                        Text("Claude·ChatGPT 앱의 대화 제목을 읽으려면 손쉬운 사용 권한이 필요해요. 권한이 없으면 앱에서 한 대화는 연구로 세지 않아요.")
-                            .font(.caption)
+                        Text("화면 기록 권한이 필요해요. 켠 뒤 앱을 다시 실행해 주세요.").font(.caption)
                         Spacer()
                         Button("권한 열기") {
-                            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-                                NSWorkspace.shared.open(url)
-                            }
+                            ScreenAccess.request()
+                            if let url = ScreenAccess.settingsURL { NSWorkspace.shared.open(url) }
                         }
+                    }
+                }
+                HStack {
+                    Text(verbatim: "오늘 화면 읽기 \(store.screenReadsToday)번 · AI 판단 \(store.titleJudgmentsToday)번")
+                        .font(.caption)
+                    Spacer()
+                    Button("기록 보기") {
+                        if !FileManager.default.fileExists(atPath: store.readLogURL.path) {
+                            FileManager.default.createFile(atPath: store.readLogURL.path, contents: nil)
+                        }
+                        NSWorkspace.shared.open(store.readLogURL)
                     }
                 }
                 VStack(alignment: .leading, spacing: 6) {

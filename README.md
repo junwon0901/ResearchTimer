@@ -23,11 +23,16 @@ Turn on **Open at login** in Settings so it is always measuring.
 
 ## AI chats
 Claude, ChatGPT and the other AI tools are used for research and for everything else, so time in them is judged per conversation:
-1. The conversation title is read: from the Safari tab title on claude.ai or chatgpt.com, or from the app window via Accessibility for the Claude and ChatGPT apps (macOS asks for Accessibility permission once).
+1. The conversation title is read, cheapest source first:
+   - Safari (and other supported browsers): the tab title on claude.ai, chatgpt.com, …
+   - Claude / ChatGPT apps: the window title (the ChatGPT app shows the current chat there).
+   - If the window title says nothing (e.g. just "Claude"), the top strip of the window, where the app shows the project and chat name. Every 5 seconds a tiny 64×6 thumbnail of that strip is compared with the last one; the text is read (on-device, Vision) only when the strip changed and was never seen before, e.g. after switching chats or projects. The captured picture stays in memory and is dropped right after; it is never saved or sent.
 2. Your own correction for that conversation wins. Correct one from the popover with `+` / `−`.
 3. Titles containing an excluded word (games, movies, shopping, … editable) are never research.
 4. Otherwise Apple's on-device model decides from the title and a short description of your research (editable in Settings). It runs locally, costs nothing, and is asked once per new conversation; the answer is cached in `verdicts.json`.
 5. Until a conversation is judged, or when its title can't be read, its time does not count. When the on-device model is unavailable, titled conversations without an excluded word count.
+
+Every header read and every model judgment is logged as one JSON line in `reads.log` (time, app, reason, characters read, milliseconds, verdict; no text). The popover and Settings show today's counts, and Settings has a button to open the log.
 
 Building personal tools (including this app) is not research.
 
@@ -54,14 +59,16 @@ The menu bar shows **today | this week**, e.g. `⏱ 3:42 | 52h`, dimmed when you
 
 ## Permissions
 - **Automation (Safari)**: the first time Safari is in front, macOS asks whether ResearchTimer may control Safari. Allow it so websites can be checked. If you declined, enable it in System Settings › Privacy & Security › Automation. Only the domain is stored, never the full URL.
-- **Accessibility**: only to read the conversation title of the Claude and ChatGPT apps' windows. Without it, chats in those apps do not count.
-- No Screen Recording or Input Monitoring permission is needed.
+- **Screen Recording**: to read the Claude and ChatGPT apps' window titles and, when those say nothing, their header strip. Without it, chats in those apps do not count. macOS applies the permission after the app restarts.
+- No Accessibility or Input Monitoring permission is needed.
+- The installer signs the app with a certificate it creates once in your login keychain ("ResearchTimer Local Signing"), so permissions survive updates. The first time, macOS may ask to let `codesign` use that key; choose **Always Allow**.
 
 ## Data
 `~/Library/Application Support/ResearchTimer/`
 - `days/YYYY-MM-DD.json`: per-day log (app, domain, start and end time)
 - `rules.json`: research apps and websites, excluded words, per-conversation corrections
 - `verdicts.json`: on-device model answers per conversation title
+- `reads.log`: one line per header read or model judgment
 
 Categories are not stored; they are computed from the current rules whenever you look, so editing the rules also updates past totals. Nothing leaves your Mac.
 

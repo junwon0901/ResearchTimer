@@ -144,8 +144,13 @@ final class Tracker: ObservableObject {
             if Browser.readsURL(bid) {
                 title = ChatTitle.clean(pageTitle)
             } else {
-                askAccessibilityOnce()
-                title = ChatTitle.clean(WindowTitle.read(pid: app.processIdentifier))
+                // 1) Accessibility, if already allowed  2) window name (Screen Recording)
+                // 3) the window's header strip, read only when it changes
+                let pid = app.processIdentifier
+                title = ChatTitle.clean(WindowTitle.read(pid: pid))
+                let front = FrontWindow.of(pid: pid)
+                if title == nil { title = ChatTitle.clean(front?.title) }
+                if title == nil, let front { title = ChatTitle.clean(headerTitle(window: front.id, app: name, now: now)) }
             }
         }
 
@@ -165,11 +170,61 @@ final class Tracker: ObservableObject {
         }
     }
 
-    /// The Claude and ChatGPT apps' chat titles need Accessibility; ask the first time one is used
-    private func askAccessibilityOnce() {
-        guard !WindowTitle.isTrusted, !UserDefaults.standard.bool(forKey: "askedAccessibility") else { return }
-        UserDefaults.standard.set(true, forKey: "askedAccessibility")
-        WindowTitle.requestTrust()
+    // MARK: - Window header
+
+    private var headerText: [CGWindowID: String] = [:]
+    private var headerFingerprint: [CGWindowID: [UInt8]] = [:]
+    private var textByFingerprint: [[UInt8]: String] = [:]
+    private var lastProbe = Date.distantPast
+    private var lastProbeWindow: CGWindowID?
+    private var probing = false
+
+    /// The chat title shown in a window's header. Checks the header at most every 5 seconds
+    /// (and right away in a new window) by comparing a tiny thumbnail; text is read only
+    /// when the thumbnail changed and was not seen before.
+    private func headerTitle(window: CGWindowID, app: String, now: Date) -> String? {
+        guard store.rules.readScreen, HeaderReader.supported else { return nil }
+        guard ScreenAccess.granted else {
+            askScreenOnce()
+            return nil
+        }
+        if !probing && (window != lastProbeWindow || now.timeIntervalSince(lastProbe) >= 5) {
+            probe(window: window, app: app)
+        }
+        return headerText[window]
+    }
+
+    private func probe(window: CGWindowID, app: String) {
+        probing = true
+        let newWindow = window != lastProbeWindow
+        lastProbe = Date()
+        lastProbeWindow = window
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.probing = false }
+            guard let snap = await HeaderReader.snapshot(windowID: window) else { return }
+            if self.headerFingerprint[window] == snap.fingerprint { return }   // header unchanged
+            self.headerFingerprint[window] = snap.fingerprint
+            if let known = self.textByFingerprint[snap.fingerprint] {          // seen before: no reading
+                self.headerText[window] = known
+                return
+            }
+            let started = Date()
+            let text = await HeaderReader.read(snap.image)
+            self.store.logRead(kind: "screen", app: app, reason: newWindow ? "새 창" : "제목 줄 바뀜",
+                               chars: text?.count ?? 0, ms: Int(Date().timeIntervalSince(started) * 1000),
+                               research: nil)
+            if self.textByFingerprint.count > 500 { self.textByFingerprint.removeAll() }
+            if let text { self.textByFingerprint[snap.fingerprint] = text }
+            self.headerText[window] = text
+        }
+    }
+
+    /// Ask for Screen Recording the first time an AI window's title can't be read
+    private func askScreenOnce() {
+        guard !UserDefaults.standard.bool(forKey: "askedScreenRecording") else { return }
+        UserDefaults.standard.set(true, forKey: "askedScreenRecording")
+        ScreenAccess.request()
     }
 
     private func close(at t: Date) {

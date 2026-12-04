@@ -52,6 +52,8 @@ struct Rules: Codable, Equatable {
     var nonResearchKeywords = Rules.defaultKeywords
     /// Per-conversation corrections by the user (title key → research or not)
     var titleOverrides: [String: Bool] = [:]
+    /// When an AI app's window title says nothing, read the chat title off the window's header
+    var readScreen = true
 
     static let defaultDescription = "로봇·머신러닝 연구. 로봇 조작, 시연 데이터, 멀티모달 모델 관련 논문 읽기와 쓰기, 실험 설계와 분석, 연구용 코드, 연구 발표 준비."
     static let defaultKeywords = ["게임", "공략", "보스", "영화", "드라마", "웹툰", "여행", "맛집", "쇼핑", "심리테스트", "운세"]
@@ -125,6 +127,7 @@ extension Rules {
         researchDescription = try c.decodeIfPresent(String.self, forKey: .researchDescription) ?? Rules.defaultDescription
         nonResearchKeywords = try c.decodeIfPresent([String].self, forKey: .nonResearchKeywords) ?? Rules.defaultKeywords
         titleOverrides = try c.decodeIfPresent([String: Bool].self, forKey: .titleOverrides) ?? [:]
+        readScreen = try c.decodeIfPresent(Bool.self, forKey: .readScreen) ?? true
     }
 }
 

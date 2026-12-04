@@ -5,7 +5,7 @@ name: Build
 on:
   push:
     branches: [main]
-    paths: [VERSION, "Sources/**", build.sh, .github/workflows/release.yml]
+    paths: [VERSION, "Sources/**", build.sh, install.sh, .github/workflows/release.yml]
   workflow_dispatch:
 
 permissions:
@@ -20,6 +20,22 @@ jobs:
         run: RT_NO_INSTALL=1 ./build.sh
       - name: Package
         run: ditto -c -k --keepParent dist/ResearchTimer.app ResearchTimer.zip
+      - name: Test installer signing
+        continue-on-error: true
+        run: |
+          security create-keychain -p ci rt-test.keychain
+          security unlock-keychain -p ci rt-test.keychain
+          security list-keychains -d user -s rt-test.keychain $(security list-keychains -d user | tr -d '"')
+          export RT_KEYCHAIN="$HOME/Library/Keychains/rt-test.keychain-db"
+          RT_SOURCE_ONLY=1 source ./install.sh
+          ensure_identity
+          # In CI nobody can click the keychain prompt, so allow codesign up front
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k ci "$RT_KEYCHAIN" >/dev/null
+          cp -R dist/ResearchTimer.app "$RUNNER_TEMP/Signed.app"
+          sign_app "$RUNNER_TEMP/Signed.app"
+          codesign --verify --verbose "$RUNNER_TEMP/Signed.app"
+          codesign -dvv "$RUNNER_TEMP/Signed.app" 2>&1 | grep "Authority=ResearchTimer Local Signing"
+          codesign -d -r- "$RUNNER_TEMP/Signed.app"
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}

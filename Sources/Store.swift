@@ -113,6 +113,7 @@ final class Store: ObservableObject {
            let v = try? JSONDecoder().decode([String: Bool].self, from: data) {
             verdicts = v
         }
+        loadReadCounts()
     }
 
     // MARK: - Dates
@@ -156,6 +157,8 @@ final class Store: ObservableObject {
         pastCache[todayKey] = today
         todayKey = key
         today = Store.read(dir, key)
+        screenReadsToday = 0
+        titleJudgmentsToday = 0
     }
 
     func segments(for key: String) -> [Segment] {
@@ -232,8 +235,12 @@ final class Store: ObservableObject {
         inFlight.insert(key)
         let description = rules.researchDescription
         Task { @MainActor [weak self] in
-            let v = await OnDeviceModel.isResearch(title: title, description: description) ?? false
+            let started = Date()
+            let answer = await OnDeviceModel.isResearch(title: title, description: description)
+            let v = answer ?? false
             guard let self else { return }
+            self.logRead(kind: "title", app: "-", reason: "새 대화 제목", chars: title.count,
+                         ms: Int(Date().timeIntervalSince(started) * 1000), research: answer)
             self.inFlight.remove(key)
             self.verdicts[key] = v
             self.saveVerdicts()
@@ -245,6 +252,42 @@ final class Store: ObservableObject {
     private func saveVerdicts() {
         if let data = try? JSONEncoder().encode(verdicts) {
             try? data.write(to: dir.appendingPathComponent("verdicts.json"), options: .atomic)
+        }
+    }
+
+    // MARK: - Read log
+
+    /// Today's counts, shown in the popover and Settings
+    @Published private(set) var screenReadsToday = 0
+    @Published private(set) var titleJudgmentsToday = 0
+    var readLogURL: URL { dir.appendingPathComponent("reads.log") }
+
+    func logRead(kind: String, app: String, reason: String, chars: Int, ms: Int, research: Bool?) {
+        let entry = ReadLogEntry(time: Date(), kind: kind, app: app, reason: reason,
+                                 chars: chars, ms: ms, research: research)
+        let enc = JSONEncoder()
+        enc.dateEncodingStrategy = .iso8601
+        guard var line = try? enc.encode(entry) else { return }
+        line.append(0x0A)
+        if let h = try? FileHandle(forWritingTo: readLogURL) {
+            h.seekToEndOfFile()
+            h.write(line)
+            try? h.close()
+        } else {
+            try? line.write(to: readLogURL)
+        }
+        if kind == "screen" { screenReadsToday += 1 } else { titleJudgmentsToday += 1 }
+    }
+
+    /// Count today's entries at launch
+    private func loadReadCounts() {
+        guard let text = try? String(contentsOf: readLogURL, encoding: .utf8) else { return }
+        let dec = JSONDecoder()
+        dec.dateDecodingStrategy = .iso8601
+        let start = Calendar.current.startOfDay(for: Date())
+        for line in text.split(separator: "\n").suffix(5000) {
+            guard let e = try? dec.decode(ReadLogEntry.self, from: Data(line.utf8)), e.time >= start else { continue }
+            if e.kind == "screen" { screenReadsToday += 1 } else { titleJudgmentsToday += 1 }
         }
     }
 

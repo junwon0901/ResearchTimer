@@ -29,14 +29,19 @@ enum OnDeviceModel {
         return "이 Mac에서는 내장 AI를 쓸 수 없어서 제외 단어로만 판단해요 (macOS 26 이상 필요)."
     }
 
-    /// true = research, false = not research, nil = the model could not answer
+    /// Judge a chat from its title. true = research, false = not, nil = no answer
     static func isResearch(title: String, description: String) async -> Bool? {
+        await ask("Judge only from the conversation's title.",
+                  input: "Conversation title: \(title)", description: description)
+    }
+
+    private static func ask(_ how: String, input: String, description: String) async -> Bool? {
         #if canImport(FoundationModels)
         if #available(macOS 26.0, *) {
             guard case .available = SystemLanguageModel.default.availability else { return nil }
             let instructions = """
-            You decide whether a conversation with an AI assistant is part of the user's research work, \
-            judging only from the conversation's title. Titles may be in Korean or English.
+            You decide whether what the user is doing with an AI assistant is part of their research work. \
+            Text may be in Korean or English. \(how)
             The user's research: \(description)
             Counts as research: reading or discussing papers, research ideas, experiments and their analysis, \
             code or data for the research, math and concepts needed for the research, writing papers, \
@@ -48,7 +53,7 @@ enum OnDeviceModel {
             """
             do {
                 let session = LanguageModelSession(instructions: instructions)
-                let response = try await session.respond(to: "Conversation title: \(title)")
+                let response = try await session.respond(to: input)
                 let answer = response.content.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
                 return answer.hasPrefix("YES")
             } catch {
