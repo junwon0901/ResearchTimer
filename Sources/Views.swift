@@ -34,7 +34,7 @@ struct PopoverView: View {
             }
             .padding(16)
         }
-        .frame(width: 340, height: 620)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var permissionBox: some View {

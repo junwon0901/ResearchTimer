@@ -34,8 +34,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         popover = NSPopover()
         popover.behavior = .transient
         popover.animates = false
-        popover.contentViewController = NSHostingController(
+        let host = NSHostingController(
             rootView: PopoverView().environmentObject(store).environmentObject(tracker))
+        // Don't let SwiftUI's full content height size the popover: it would grow past the
+        // top of the screen. The popover gets a fixed size and the content scrolls inside it.
+        host.sizingOptions = []
+        popover.contentViewController = host
+        popover.contentSize = NSSize(width: 340, height: 620)
 
         tracker.onTick = { [weak self] in self?.updateStatus() }
         tracker.start()
@@ -61,6 +66,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if popover.isShown {
             popover.performClose(sender)
         } else if let b = statusItem.button {
+            // Fit below the menu bar on small screens
+            let available = (b.window?.screen ?? NSScreen.main)?.visibleFrame.height ?? 800
+            popover.contentSize = NSSize(width: 340, height: min(620, available - 40))
             popover.show(relativeTo: b.bounds, of: b, preferredEdge: .minY)
             popover.contentViewController?.view.window?.makeKey()
         }
