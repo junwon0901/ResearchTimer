@@ -15,7 +15,7 @@ You can also download `ResearchTimer.zip` from [Releases](https://github.com/jun
 
 Turn on **Open at login** in Settings so it is always measuring.
 
-## Strict rules
+## Measurement rules
 - **Away time is subtracted.** If there is no keyboard or mouse input for 2 minutes (configurable), you are treated as away, and the time since your last input is taken back too. Leaving a window open or a video playing does not count.
 - **Browsers are judged by website.** Having Safari open is not enough; only sites on the research list (arXiv, Overleaf, GitHub, …) count. If the address can't be read, the time is not counted.
 - **Paused** while the screen is locked, the Mac is asleep or the display is off.
