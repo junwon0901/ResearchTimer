@@ -1,18 +1,16 @@
 import Foundation
 import AppKit
 
-/// A row in the summary: one app, or one site in a browser
+/// A row in the summary: one app, one site, or one AI chat
 struct Item: Identifiable {
     let id: String
     let label: String
     let bundleID: String
     let domain: String?
-    let title: String?          // AI chat title, if any
+    let chatTitle: String?      // set for AI chats: they are corrected per conversation
     let category: Activity?
+    let canAdd: Bool            // an app/site rule could make this research
     var seconds: TimeInterval
-
-    /// A browser whose address could not be read has nothing to attach a rule to
-    var canAdd: Bool { (domain != nil || !Browser.readsURL(bundleID)) && !label.hasSuffix("(대화 제목 확인 불가)") }
 }
 
 struct Summary {
@@ -43,9 +41,28 @@ struct WeekStatus {
     var goalPerDay: TimeInterval { daysLeft > 0 ? toGoal / Double(daysLeft) : toGoal }
 }
 
+/// A stretch without keyboard or mouse input (at least `Store.minGap` long)
+struct Gap: Codable {
+    var start: Date
+    var end: Date
+}
+
+/// One day on disk: what was in front (raw, also while away) and when there was no input
+struct DayLog: Codable {
+    var segments: [Segment] = []
+    var gaps: [Gap] = []
+}
+
 /// Log storage: ~/Library/Application Support/ResearchTimer/days/YYYY-MM-DD.json
+///
+/// As in ActivityWatch, the app log and the away log are kept apart and combined only when
+/// totals are computed (time in front of an app minus input gaps at least as long as the
+/// away threshold). Changing the threshold therefore also recalculates past days.
 @MainActor
 final class Store: ObservableObject {
+    /// Shortest input gap that is logged; the away threshold can't be set below it
+    static let minGap: TimeInterval = 60
+
     @Published var rules: Rules {
         didSet {
             guard rules != oldValue else { return }
@@ -54,8 +71,14 @@ final class Store: ObservableObject {
         }
     }
     @Published var today: [Segment] = []
+    @Published private(set) var todayGaps: [Gap] = []
+    /// Start of the input gap going on right now (set by the tracker), if any
+    var liveAwayStart: Date?
     @Published var idleMinutes: Int {
-        didSet { UserDefaults.standard.set(idleMinutes, forKey: "idleMinutes") }
+        didSet {
+            UserDefaults.standard.set(idleMinutes, forKey: "idleMinutes")
+            invalidate()
+        }
     }
     /// Weekly goal (hours)
     @Published var weeklyGoal: Int {
@@ -65,12 +88,12 @@ final class Store: ObservableObject {
     let firstDay: Date
 
     private(set) var todayKey: String
-    private var pastCache: [String: [Segment]] = [:]
+    private var pastCache: [String: DayLog] = [:]
     private var categoryCache: [String: Activity?] = [:]
     /// On-device model verdicts per chat title key (persisted in verdicts.json)
     private var verdicts: [String: Bool] = [:]
     private var inFlight: Set<String> = []
-    /// Research totals of past days; they only change when rules or verdicts change
+    /// Research totals of past days; they only change when rules, verdicts or the threshold change
     private var totalCache: [String: TimeInterval] = [:]
 
     private func invalidate() {
@@ -78,14 +101,6 @@ final class Store: ObservableObject {
         totalCache.removeAll()
     }
 
-    /// Research total for a day; past days are cached so the per-second menu bar update stays cheap
-    func dayTotal(_ key: String) -> TimeInterval {
-        if key == todayKey { return researchTotal(today) }
-        if let t = totalCache[key] { return t }
-        let t = researchTotal(segments(for: key))
-        totalCache[key] = t
-        return t
-    }
     let dir: URL
     var daysDir: URL { dir.appendingPathComponent("days", isDirectory: true) }
 
@@ -97,7 +112,7 @@ final class Store: ObservableObject {
                                                  withIntermediateDirectories: true)
         let d = UserDefaults.standard
         d.register(defaults: ["idleMinutes": 2, "weeklyGoal": 80])
-        idleMinutes = d.integer(forKey: "idleMinutes")
+        idleMinutes = max(1, d.integer(forKey: "idleMinutes"))
         weeklyGoal = d.integer(forKey: "weeklyGoal")
         if let first = d.object(forKey: "firstDay") as? Date {
             firstDay = first
@@ -108,7 +123,9 @@ final class Store: ObservableObject {
         rules = Store.loadRules(base) ?? Rules.defaults
         let key = Store.key(Date())
         todayKey = key
-        today = Store.read(base, key)
+        let log = Store.read(base, key)
+        today = log.segments
+        todayGaps = log.gaps
         if let data = try? Data(contentsOf: base.appendingPathComponent("verdicts.json")),
            let v = try? JSONDecoder().decode([String: Bool].self, from: data) {
             verdicts = v
@@ -136,38 +153,44 @@ final class Store: ObservableObject {
 
     // MARK: - Files
 
-    private static func read(_ dir: URL, _ key: String) -> [Segment] {
+    private static func read(_ dir: URL, _ key: String) -> DayLog {
         let url = dir.appendingPathComponent("days/\(key).json")
-        guard let data = try? Data(contentsOf: url) else { return [] }
+        guard let data = try? Data(contentsOf: url) else { return DayLog() }
         let dec = JSONDecoder()
         dec.dateDecodingStrategy = .secondsSince1970
-        return (try? dec.decode([Segment].self, from: data)) ?? []
+        if let log = try? dec.decode(DayLog.self, from: data) { return log }
+        // Files from before 1.4 hold only the segments (away time was already cut out)
+        return DayLog(segments: (try? dec.decode([Segment].self, from: data)) ?? [], gaps: [])
     }
 
     func save() {
         let enc = JSONEncoder()
         enc.dateEncodingStrategy = .secondsSince1970
-        guard let data = try? enc.encode(today) else { return }
+        guard let data = try? enc.encode(DayLog(segments: today, gaps: todayGaps)) else { return }
         try? data.write(to: daysDir.appendingPathComponent("\(todayKey).json"), options: .atomic)
     }
 
     /// After midnight, close today's log and start a new day
     func rollOver(to key: String) {
         save()
-        pastCache[todayKey] = today
+        pastCache[todayKey] = DayLog(segments: today, gaps: todayGaps)
         todayKey = key
-        today = Store.read(dir, key)
+        let log = Store.read(dir, key)
+        today = log.segments
+        todayGaps = log.gaps
         screenReadsToday = 0
         titleJudgmentsToday = 0
     }
 
-    func segments(for key: String) -> [Segment] {
-        if key == todayKey { return today }
-        if let s = pastCache[key] { return s }
-        let s = Store.read(dir, key)
-        pastCache[key] = s
-        return s
+    private func dayLog(_ key: String) -> DayLog {
+        if key == todayKey { return DayLog(segments: today, gaps: todayGaps) }
+        if let l = pastCache[key] { return l }
+        let l = Store.read(dir, key)
+        pastCache[key] = l
+        return l
     }
+
+    func segments(for key: String) -> [Segment] { dayLog(key).segments }
 
     private static func loadRules(_ dir: URL) -> Rules? {
         guard let data = try? Data(contentsOf: dir.appendingPathComponent("rules.json")) else { return nil }
@@ -182,19 +205,36 @@ final class Store: ObservableObject {
         }
     }
 
-    /// Once the user is confirmed away, remove time already counted since the last input
-    func trim(after cutoff: Date) {
-        var changed = false
-        for i in today.indices where today[i].end > cutoff {
-            today[i].end = max(today[i].start, cutoff)
-            changed = true
+    // MARK: - Away time
+
+    func addGap(start: Date, end: Date) {
+        guard end.timeIntervalSince(start) >= Store.minGap else { return }
+        todayGaps.append(Gap(start: start, end: end))
+    }
+
+    /// Input gaps at least as long as the away threshold; for today also the one going on now
+    func awayPeriods(_ key: String) -> [Gap] {
+        let threshold = Double(idleMinutes * 60)
+        var gaps = dayLog(key).gaps.filter { $0.end.timeIntervalSince($0.start) >= threshold }
+        if key == todayKey, let s = liveAwayStart, Date().timeIntervalSince(s) >= threshold {
+            gaps.append(Gap(start: s, end: Date()))
         }
-        if changed { today.removeAll { $0.duration < 0.5 } }
+        return gaps
+    }
+
+    /// A segment's time minus any away time inside it
+    func activeDuration(_ s: Segment, away: [Gap]) -> TimeInterval {
+        var d = s.duration
+        for g in away {
+            let overlap = min(s.end, g.end).timeIntervalSince(max(s.start, g.start))
+            if overlap > 0 { d -= overlap }
+        }
+        return max(0, d)
     }
 
     // MARK: - Classification
 
-    /// Category from the app and site rules alone, before looking at chat titles
+    /// Category from the app and site rules alone, before looking at titles
     func baseCategory(bundleID: String, domain: String?) -> Activity? {
         if Browser.readsURL(bundleID) {
             // Browsers are judged by site only; an unreadable address does not count
@@ -207,12 +247,26 @@ final class Store: ObservableObject {
         let k = bundleID + "|" + (domain ?? "") + "|" + (title ?? "")
         if let hit = categoryCache[k] { return hit }
         var c = baseCategory(bundleID: bundleID, domain: domain)
-        if c == .ai && rules.judgeAITitles && !isResearchChat(title) { c = nil }
+        if c == .ai && rules.judgeAITitles {
+            if !isResearchChat(title) { c = nil }
+        } else if c != nil, let title, hasExcludedWord(title) {
+            // e.g. a VS Code window of a personal project, a GitHub page of a side project
+            c = nil
+        }
         categoryCache[k] = c
         return c
     }
 
     func category(of s: Segment) -> Activity? { category(bundleID: s.bundleID, domain: s.domain, title: s.title) }
+
+    private func hasExcludedWord(_ title: String) -> Bool {
+        let t = title.lowercased()
+        return rules.nonResearchKeywords.contains { !$0.isEmpty && t.contains($0.lowercased()) }
+    }
+
+    private func isChat(_ s: Segment) -> Bool {
+        rules.judgeAITitles && baseCategory(bundleID: s.bundleID, domain: s.domain) == .ai
+    }
 
     // MARK: - AI chats
 
@@ -223,7 +277,7 @@ final class Store: ObservableObject {
         guard let title else { return false }
         let key = ChatTitle.key(title)
         if let o = rules.titleOverrides[key] { return o }
-        if rules.nonResearchKeywords.contains(where: { !$0.isEmpty && key.contains($0.lowercased()) }) { return false }
+        if hasExcludedWord(title) { return false }
         guard OnDeviceModel.isAvailable else { return true }
         if let v = verdicts[key] { return v }
         judge(key: key, title: title)
@@ -305,7 +359,7 @@ final class Store: ObservableObject {
     }
 
     func pendingChats(_ segs: [Segment]) -> Int {
-        Set(segs.compactMap { $0.title }.map(ChatTitle.key).filter { inFlight.contains($0) }).count
+        Set(segs.filter { isChat($0) }.compactMap { $0.title }.map(ChatTitle.key).filter { inFlight.contains($0) }).count
     }
 
     /// The longest matching rule wins (scholar.google.com beats google.com)
@@ -318,13 +372,14 @@ final class Store: ObservableObject {
     }
 
     func label(of s: Segment) -> String {
-        if let t = s.title { return t }
-        if rules.judgeAITitles, baseCategory(bundleID: s.bundleID, domain: s.domain) == .ai {
-            return "\(s.domain ?? s.appName) (대화 제목 확인 불가)"
+        if isChat(s) {
+            return s.title ?? "\(s.domain ?? s.appName) (대화 제목 확인 불가)"
         }
-        if let d = s.domain { return d }
-        if Browser.readsURL(s.bundleID) { return "\(s.appName) (주소 확인 불가)" }
-        return s.appName
+        let place = s.domain ?? (Browser.readsURL(s.bundleID) ? "\(s.appName) (주소 확인 불가)" : s.appName)
+        if baseCategory(bundleID: s.bundleID, domain: s.domain) != nil, let t = s.title, hasExcludedWord(t) {
+            return "\(place) · \(t)"
+        }
+        return place
     }
 
     func addRule(_ item: Item, _ c: Activity) {
@@ -338,24 +393,30 @@ final class Store: ObservableObject {
 
     // MARK: - Totals
 
-    func summary(_ segs: [Segment]) -> Summary {
+    func summary(_ key: String) -> Summary {
+        let away = awayPeriods(key)
         var s = Summary()
         var items: [String: Item] = [:]
-        for seg in segs {
+        for seg in segments(for: key) {
+            let d = activeDuration(seg, away: away)
+            guard d > 0 else { continue }
             let c = category(of: seg)
-            let d = seg.duration
             if let c {
                 s.byCategory[c, default: 0] += d
                 s.research += d
             } else {
                 s.other += d
             }
-            let key = seg.bundleID + "|" + (seg.domain ?? "") + "|" + (seg.title ?? "")
-            if items[key] == nil {
-                items[key] = Item(id: key, label: label(of: seg), bundleID: seg.bundleID,
-                                  domain: seg.domain, title: seg.title, category: c, seconds: 0)
+            let lbl = label(of: seg)
+            let itemKey = seg.bundleID + "|" + lbl
+            if items[itemKey] == nil {
+                let chat = isChat(seg)
+                let excluded = !chat && c == nil && baseCategory(bundleID: seg.bundleID, domain: seg.domain) != nil
+                let canAdd = !chat && !excluded && (seg.domain != nil || !Browser.readsURL(seg.bundleID))
+                items[itemKey] = Item(id: itemKey, label: lbl, bundleID: seg.bundleID, domain: seg.domain,
+                                      chatTitle: chat ? seg.title : nil, category: c, canAdd: canAdd, seconds: 0)
             }
-            items[key]!.seconds += d
+            items[itemKey]!.seconds += d
         }
         let sorted = items.values.sorted { $0.seconds > $1.seconds }
         let me = Bundle.main.bundleIdentifier ?? ""
@@ -364,8 +425,15 @@ final class Store: ObservableObject {
         return s
     }
 
-    func researchTotal(_ segs: [Segment]) -> TimeInterval {
-        segs.reduce(0.0) { $0 + (category(of: $1) != nil ? $1.duration : 0) }
+    /// Research total for a day; past days are cached so the per-second menu bar update stays cheap
+    func dayTotal(_ key: String) -> TimeInterval {
+        if key != todayKey, let t = totalCache[key] { return t }
+        let away = awayPeriods(key)
+        let t = segments(for: key).reduce(0.0) { sum, seg in
+            category(of: seg) != nil ? sum + activeDuration(seg, away: away) : sum
+        }
+        if key != todayKey { totalCache[key] = t }
+        return t
     }
 
     /// The seven days of the current week, starting Monday
@@ -399,8 +467,9 @@ final class Store: ObservableObject {
 
     // MARK: - Export
 
+    /// One row per segment; active_seconds excludes away time under the current threshold
     func csv() -> String {
-        var out = "\u{FEFF}date,start,end,seconds,category,app,bundle_id,domain,chat_title\n"
+        var out = "\u{FEFF}date,start,end,seconds,active_seconds,category,app,bundle_id,domain,title\n"
         let files = (try? FileManager.default.contentsOfDirectory(atPath: daysDir.path)) ?? []
         var keys = Set(files.filter { $0.hasSuffix(".json") }.map { String($0.dropLast(5)) })
         keys.insert(todayKey)
@@ -408,9 +477,12 @@ final class Store: ObservableObject {
         tf.locale = Locale(identifier: "en_US_POSIX")
         tf.dateFormat = "HH:mm:ss"
         for key in keys.sorted() {
+            let away = awayPeriods(key)
             for seg in segments(for: key) where seg.duration >= 1 {
                 let row = [key, tf.string(from: seg.start), tf.string(from: seg.end),
-                           String(Int(seg.duration.rounded())), category(of: seg)?.rawValue ?? "none",
+                           String(Int(seg.duration.rounded())),
+                           String(Int(activeDuration(seg, away: away).rounded())),
+                           category(of: seg)?.rawValue ?? "none",
                            seg.appName, seg.bundleID, seg.domain ?? "", seg.title ?? ""]
                 out += row.map(Store.csvField).joined(separator: ",") + "\n"
             }

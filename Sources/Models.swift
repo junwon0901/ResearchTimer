@@ -34,7 +34,7 @@ struct Segment: Codable {
     var bundleID: String
     var appName: String
     var domain: String?
-    var title: String?    // AI chat title (only recorded for AI apps and sites)
+    var title: String?    // window/page title, only recorded for research apps and sites (AI: the chat title)
 
     var duration: TimeInterval { max(0, end.timeIntervalSince(start)) }
 }
@@ -48,7 +48,7 @@ struct Rules: Codable, Equatable {
     var judgeAITitles = true
     /// What the user's research is about; given to the on-device model
     var researchDescription = Rules.defaultDescription
-    /// Titles containing any of these words are never research
+    /// Titles containing any of these words are never research (AI chats and research apps' windows)
     var nonResearchKeywords = Rules.defaultKeywords
     /// Per-conversation corrections by the user (title key → research or not)
     var titleOverrides: [String: Bool] = [:]
@@ -56,7 +56,9 @@ struct Rules: Codable, Equatable {
     var readScreen = true
 
     static let defaultDescription = "로봇·머신러닝 연구. 로봇 조작, 시연 데이터, 멀티모달 모델 관련 논문 읽기와 쓰기, 실험 설계와 분석, 연구용 코드, 연구 발표 준비."
-    static let defaultKeywords = ["게임", "공략", "보스", "영화", "드라마", "웹툰", "여행", "맛집", "쇼핑", "심리테스트", "운세"]
+    /// Titles with these words never count: chats about these topics, and windows or pages of
+    /// these projects in research apps (this app itself is a personal tool, not research)
+    static let defaultKeywords = ["게임", "공략", "보스", "영화", "드라마", "웹툰", "여행", "맛집", "쇼핑", "심리테스트", "운세", "ResearchTimer"]
 
     static var defaults: Rules {
         let apps: [(String, String, Activity)] = [

@@ -54,7 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func updateStatus() {
         guard let b = statusItem?.button else { return }
         let week = store.weekStatus()
-        b.title = " " + Fmt.clock(store.researchTotal(store.today)) + " | \(Int(week.total / 3600))h"
+        b.title = " " + Fmt.clock(store.dayTotal(store.todayKey)) + " | \(Int(week.total / 3600))h"
         if case .researching = tracker.state {
             b.appearsDisabled = false
         } else {

@@ -16,7 +16,7 @@ Requires macOS 13 or later on Apple silicon. Judging AI chats by topic needs mac
 Turn on **Open at login** in Settings so it is always measuring.
 
 ## Measurement rules
-- **Away time is subtracted.** If there is no keyboard or mouse input for 2 minutes (configurable), you are treated as away, and the time since your last input is taken back too. Leaving a window open or a video playing does not count.
+- **Away time is subtracted.** If there is no keyboard or mouse input for 2 minutes (configurable), you are treated as away, and the whole gap since your last input does not count. Leaving a window open or a video playing does not count.
 - **Browsers are judged by website.** Having Safari open is not enough; only sites on the research list (arXiv, Overleaf, GitHub, …) count. If the address can't be read, the time is not counted.
 - **Paused** while the screen is locked, the Mac is asleep or the display is off.
 - **No manual time entry.**
@@ -35,6 +35,15 @@ Claude, ChatGPT and the other AI tools are used for research and for everything 
 Every header read and every model judgment is logged as one JSON line in `reads.log` (time, app, reason, characters read, milliseconds, verdict; no text). The popover and Settings show today's counts, and Settings has a button to open the log.
 
 Building personal tools (including this app) is not research.
+
+## How data is kept (borrowed from ActivityWatch)
+Like [ActivityWatch](https://github.com/ActivityWatch/activitywatch), the app keeps two raw logs per day and only combines them when it shows totals:
+- **What was in front**: app, site and (for research apps and sites) window or page title, recorded every second, also while you are away.
+- **Input gaps**: every stretch of a minute or more without keyboard or mouse input.
+
+Research time = time in research apps and sites − gaps at least as long as the away threshold. Nothing is cut out of the log itself, so changing the threshold or the rules recalculates past days too.
+
+**Title rules** work the same way as ActivityWatch's category rules: a research app's window title (e.g. VS Code shows the project) or a research site's page title that contains an excluded word does not count. `ResearchTimer` is excluded by default, since building this app is not research; add your other side projects in Settings.
 
 ## What counts as research (defaults, editable in Settings)
 | Type | Apps | Websites |
@@ -65,7 +74,7 @@ The menu bar shows **today | this week**, e.g. `⏱ 3:42 | 52h`, dimmed when you
 
 ## Data
 `~/Library/Application Support/ResearchTimer/`
-- `days/YYYY-MM-DD.json`: per-day log (app, domain, start and end time)
+- `days/YYYY-MM-DD.json`: per-day log: segments (app, domain, title, start, end) and input gaps
 - `rules.json`: research apps and websites, excluded words, per-conversation corrections
 - `verdicts.json`: on-device model answers per conversation title
 - `reads.log`: one line per header read or model judgment

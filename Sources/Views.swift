@@ -11,7 +11,7 @@ struct PopoverView: View {
     private var app: AppDelegate? { NSApp.delegate as? AppDelegate }
 
     var body: some View {
-        let s = store.summary(store.today)
+        let s = store.summary(store.todayKey)
         let w = store.weekStatus()
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
@@ -27,7 +27,7 @@ struct PopoverView: View {
                 TimelineBar(blocks: store.today.map {
                     TimeBlock(start: $0.start, end: $0.end,
                               color: store.category(of: $0)?.color ?? Color.gray.opacity(0.35))
-                })
+                }, away: store.awayPeriods(store.todayKey))
                 categories(s)
                 if !s.researchItems.isEmpty { researchItems(s) }
                 if !s.otherItems.isEmpty { otherItems(s) }
@@ -98,7 +98,7 @@ struct PopoverView: View {
                     Text(item.label).font(.callout).lineLimit(1).truncationMode(.middle)
                     Spacer()
                     Text(Fmt.long(item.seconds)).font(.callout).monospacedDigit().foregroundColor(.secondary)
-                    if let title = item.title {
+                    if let title = item.chatTitle {
                         Button { store.setChat(title, research: false) } label: { Image(systemName: "minus.circle") }
                             .buttonStyle(.borderless)
                             .help("이 대화는 연구 아님")
@@ -117,7 +117,7 @@ struct PopoverView: View {
                     Text(item.label).font(.callout).lineLimit(1).truncationMode(.middle)
                     Spacer()
                     Text(Fmt.long(item.seconds)).font(.callout).monospacedDigit().foregroundColor(.secondary)
-                    if let title = item.title {
+                    if let title = item.chatTitle {
                         Button { store.setChat(title, research: true) } label: { Image(systemName: "plus.circle") }
                             .buttonStyle(.borderless)
                             .help("이 대화는 연구")
@@ -189,6 +189,7 @@ struct TimeBlock {
 /// Today as a horizontal bar: colored = research, gray = not research, empty = away
 struct TimelineBar: View {
     let blocks: [TimeBlock]
+    let away: [Gap]
 
     var body: some View {
         let cal = Calendar.current
@@ -210,6 +211,16 @@ struct TimelineBar: View {
                     if x1 <= x0 { continue }
                     let r = CGRect(x: x0, y: 0, width: max(1, x1 - x0), height: size.height)
                     ctx.fill(Path(r), with: .color(b.color))
+                }
+                // Away time is cut back out, so it shows as empty
+                for g in away {
+                    let x0 = max(0, g.start.timeIntervalSince(from)) / span * size.width
+                    let x1 = min(span, g.end.timeIntervalSince(from)) / span * size.width
+                    if x1 <= x0 { continue }
+                    let r = CGRect(x: x0, y: 0, width: x1 - x0, height: size.height)
+                    ctx.blendMode = .copy
+                    ctx.fill(Path(r), with: .color(Color.secondary.opacity(0.12)))
+                    ctx.blendMode = .normal
                 }
             }
             .frame(height: 18)
@@ -373,6 +384,7 @@ struct SettingsView: View {
             Section("측정") {
                 Stepper("자리비움: \(store.idleMinutes)분 동안 입력이 없으면 그 시간은 빼기",
                         value: $store.idleMinutes, in: 1...10)
+                Text("바꾸면 지난 기록에도 바로 다시 계산돼요.").font(.caption).foregroundColor(.secondary)
                 Stepper("주간 목표: \(store.weeklyGoal)시간", value: $store.weeklyGoal, in: 10...168, step: 5)
                 Toggle("로그인할 때 자동으로 실행", isOn: $loginOn)
                     .onChange(of: loginOn) { on in setLogin(on) }
@@ -421,7 +433,7 @@ struct SettingsView: View {
                     }
                 }
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("제목에 들어 있으면 항상 연구 아님 (쉼표로 구분)").font(.callout)
+                    Text("AI 대화 제목이나 연구 앱·사이트의 창 제목에 들어 있으면 연구 아님 (쉼표로 구분, 예: 개인 프로젝트 이름)").font(.callout)
                     TextField("", text: $keywordsDraft)
                     HStack {
                         Spacer()

@@ -3,7 +3,7 @@ import CoreGraphics
 
 /// Every second, records the frontmost app (or, in a browser, the site).
 /// Measurement rules:
-///  - No keyboard or mouse input for the set time (default 2 min) means away; time counted since the last input is removed
+///  - No keyboard or mouse input for the set time (default 2 min) means away; the whole gap since the last input does not count
 ///  - Nothing is counted while the screen is locked, the Mac sleeps, the display is off, or another user is active
 ///  - In browsers, only verified research sites count; an unreadable address does not count
 ///  - There is no manual time entry
@@ -25,7 +25,7 @@ final class Tracker: ObservableObject {
     private var timer: Timer?
     private var lastTick: Date?
     private var open = false          // whether the last segment in store.today is still open
-    private var idle = false
+    private var prevIdle: TimeInterval = 0
     private var locked = false
     private var asleep = false
     private var sessionOff = false
@@ -85,6 +85,10 @@ final class Tracker: ObservableObject {
         return CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInput)
     }
 
+    /// Like ActivityWatch, activity and away time are recorded separately and only combined
+    /// when totals are computed: the app log keeps running while you are away, and input gaps
+    /// of a minute or more are logged on their own. Changing the away threshold later
+    /// therefore recalculates past days too, and no data is thrown away.
     @objc func tick() {
         let now = Date()
         defer {
@@ -93,7 +97,8 @@ final class Tracker: ObservableObject {
             onTick?()
         }
         // If the timer stalled for a while (e.g. sleep), do not count the gap
-        if let lt = lastTick, now.timeIntervalSince(lt) > 15 { close(at: lt) }
+        let prevTick = lastTick
+        if let lt = prevTick, now.timeIntervalSince(lt) > 15 { close(at: lt) }
         lastTick = now
 
         let key = Store.key(now)
@@ -104,26 +109,25 @@ final class Tracker: ObservableObject {
 
         if locked || asleep || sessionOff {
             close(at: now)
+            store.liveAwayStart = nil
+            prevIdle = 0
             state = .paused(locked ? "화면 잠김" : (asleep ? "잠자기" : "다른 사용자"))
             return
         }
 
+        // Input gaps: when input resumes after a minute or more, log the gap that just ended
         let idleFor = Tracker.idleSeconds()
-        if idleFor >= Double(store.idleMinutes * 60) {
-            let lastInput = now.addingTimeInterval(-idleFor)
-            if !idle {
-                idle = true
-                open = false
-                store.trim(after: lastInput)
-            }
-            state = .idle(lastInput)
-            return
+        if prevIdle >= Store.minGap, idleFor < prevIdle, let pt = prevTick {
+            store.addGap(start: pt.addingTimeInterval(-prevIdle), end: now.addingTimeInterval(-idleFor))
         }
-        idle = false
+        prevIdle = idleFor
+        let lastInput = now.addingTimeInterval(-idleFor)
+        store.liveAwayStart = idleFor >= Store.minGap ? lastInput : nil
+        let away = idleFor >= Double(store.idleMinutes * 60)
 
         guard let app = NSWorkspace.shared.frontmostApplication else {
             close(at: now)
-            state = .other("알 수 없음")
+            state = away ? .idle(lastInput) : .other("알 수 없음")
             return
         }
         let bid = app.bundleIdentifier ?? "unknown"
@@ -137,21 +141,34 @@ final class Tracker: ObservableObject {
             if urlPermissionDenied != URLReader.shared.denied { urlPermissionDenied = URLReader.shared.denied }
         }
 
-        // AI chats: record the conversation title so each chat can be judged on its own.
-        // Titles are only read and stored for AI apps and sites.
+        // Titles are only read and stored for apps and sites that count as research:
+        // AI chats are judged by title; other research apps can be excluded by title words
+        // (e.g. a VS Code window of a personal project).
         var title: String?
-        if store.rules.judgeAITitles, store.baseCategory(bundleID: bid, domain: domain) == .ai {
+        let base = store.baseCategory(bundleID: bid, domain: domain)
+        if base == .ai && store.rules.judgeAITitles {
             if Browser.readsURL(bid) {
                 title = ChatTitle.clean(pageTitle)
             } else {
                 // 1) Accessibility, if already allowed  2) window name (Screen Recording)
-                // 3) the window's header strip, read only when it changes
+                // 3) the window's header strip, read only when it changes (not while away)
                 let pid = app.processIdentifier
                 title = ChatTitle.clean(WindowTitle.read(pid: pid))
                 let front = FrontWindow.of(pid: pid)
                 if title == nil { title = ChatTitle.clean(front?.title) }
-                if title == nil, let front { title = ChatTitle.clean(headerTitle(window: front.id, app: name, now: now)) }
+                if title == nil, let front {
+                    title = ChatTitle.clean(headerTitle(window: front.id, app: name, now: now, away: idleFor >= Store.minGap))
+                }
             }
+        } else if base != nil {
+            if Browser.readsURL(bid) {
+                title = pageTitle
+            } else {
+                let pid = app.processIdentifier
+                title = WindowTitle.read(pid: pid) ?? FrontWindow.of(pid: pid)?.title
+            }
+            title = title?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if title?.isEmpty == true { title = nil }
         }
 
         if open, let last = store.today.last, last.bundleID == bid, last.domain == domain, last.title == title {
@@ -162,6 +179,10 @@ final class Tracker: ObservableObject {
             open = true
         }
 
+        if away {
+            state = .idle(lastInput)
+            return
+        }
         let seg = store.today[store.today.count - 1]
         if let c = store.category(of: seg) {
             state = .researching(c, store.label(of: seg))
@@ -182,8 +203,9 @@ final class Tracker: ObservableObject {
     /// The chat title shown in a window's header. Checks the header at most every 5 seconds
     /// (and right away in a new window) by comparing a tiny thumbnail; text is read only
     /// when the thumbnail changed and was not seen before.
-    private func headerTitle(window: CGWindowID, app: String, now: Date) -> String? {
+    private func headerTitle(window: CGWindowID, app: String, now: Date, away: Bool) -> String? {
         guard store.rules.readScreen, HeaderReader.supported else { return nil }
+        if away { return headerText[window] }   // nobody is switching chats; don't read
         guard ScreenAccess.granted else {
             askScreenOnce()
             return nil
