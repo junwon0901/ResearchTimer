@@ -1,11 +1,9 @@
 #!/bin/bash
-# Installs ResearchTimer into /Applications and launches it. No build needed.
-# The repository is private, so the release zip comes from one of:
-#   ./install.sh ~/Downloads/ResearchTimer.zip   (a zip downloaded from the Releases page)
-#   ./install.sh                                 (latest release via the GitHub CLI, if `gh` is signed in)
+# Installs the latest ResearchTimer release into /Applications and launches it. No build needed.
+# Usage: curl -fsSL https://raw.githubusercontent.com/junwon0901/ResearchTimer/main/install.sh | bash
 set -e
 
-REPO="junwon0901/ResearchTimer"
+URL="https://github.com/junwon0901/ResearchTimer/releases/latest/download/ResearchTimer.zip"
 DEST="/Applications"
 if [ ! -w "$DEST" ]; then
   DEST="$HOME/Applications"
@@ -13,16 +11,8 @@ if [ ! -w "$DEST" ]; then
 fi
 WORK="$(mktemp -d)"
 
-if [ -n "$1" ]; then
-  cp "$1" "$WORK/ResearchTimer.zip"
-elif command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
-  echo "⏱  Downloading the latest ResearchTimer release..."
-  gh release download --repo "$REPO" --pattern ResearchTimer.zip --dir "$WORK"
-else
-  echo "Download ResearchTimer.zip from https://github.com/$REPO/releases/latest"
-  echo "then run: ./install.sh ~/Downloads/ResearchTimer.zip"
-  exit 1
-fi
+echo "⏱  Downloading ResearchTimer..."
+curl -fsSL "$URL" -o "$WORK/ResearchTimer.zip"
 ditto -x -k "$WORK/ResearchTimer.zip" "$WORK"
 
 # Quit a running copy gracefully so today's log is saved
@@ -31,7 +21,7 @@ sleep 1
 
 rm -rf "$DEST/ResearchTimer.app"
 cp -R "$WORK/ResearchTimer.app" "$DEST/ResearchTimer.app"
-# The app is not notarized; downloaded copies are quarantined and would be blocked
+# The app is not notarized; make sure macOS does not block it
 xattr -dr com.apple.quarantine "$DEST/ResearchTimer.app" 2>/dev/null || true
 rm -rf "$WORK"
 

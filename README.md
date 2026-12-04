@@ -3,16 +3,13 @@
 A macOS menu bar app that counts only the time you actually spend on research. There is no start/stop button: every second it looks at the app (and, in a browser, the website) in front of you and decides for itself.
 
 ## Install
-No build needed.
-
-1. Download `ResearchTimer.zip` from [Releases](https://github.com/junwon0901/ResearchTimer/releases/latest) (sign in to GitHub first; the repository is private).
-2. In Terminal:
+No build needed. Paste this into Terminal:
 
 ```bash
-ditto -x -k ~/Downloads/ResearchTimer.zip /Applications && xattr -dr com.apple.quarantine /Applications/ResearchTimer.app && open /Applications/ResearchTimer.app
+curl -fsSL https://raw.githubusercontent.com/junwon0901/ResearchTimer/main/install.sh | bash
 ```
 
-The app is not notarized, so the `xattr` step is what lets macOS open it. With a clone of this repository, `./install.sh ~/Downloads/ResearchTimer.zip` does the same and also quits a running copy first; with the GitHub CLI signed in, `./install.sh` alone downloads the latest release.
+It downloads the latest release, installs it into `/Applications/ResearchTimer.app` and launches it. Run the same command again to update.
 
 Requires macOS 13 or later on Apple silicon. Judging AI chats by topic needs macOS 26 with Apple Intelligence turned on.
 
