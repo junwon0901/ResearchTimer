@@ -12,9 +12,10 @@ struct PopoverView: View {
 
     var body: some View {
         let s = store.summary(store.today)
+        let w = store.weekStatus()
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                header(s)
+                WeekPanel(week: w, today: s.research)
                 StateLine(state: tracker.state)
                 if tracker.urlPermissionDenied { permissionBox }
                 TimelineBar(blocks: store.today.map {
@@ -24,26 +25,13 @@ struct PopoverView: View {
                 categories(s)
                 if !s.researchItems.isEmpty { researchItems(s) }
                 if !s.otherItems.isEmpty { otherItems(s) }
-                WeekChart(days: store.lastDays(7))
+                WeekChart(week: w)
                 Divider()
                 footer
             }
             .padding(16)
         }
         .frame(width: 340, height: 620)
-    }
-
-    private func header(_ s: Summary) -> some View {
-        let goal = Double(max(1, store.goalHours) * 3600)
-        return VStack(alignment: .leading, spacing: 6) {
-            Text("오늘 연구").font(.caption).foregroundColor(.secondary)
-            Text(Fmt.long(s.research))
-                .font(.system(size: 30, weight: .bold, design: .rounded))
-                .monospacedDigit()
-            ProgressView(value: min(s.research, goal), total: goal).tint(.green)
-            Text(verbatim: "목표 \(store.goalHours)시간 · \(Int(s.research / goal * 100))%")
-                .font(.caption).foregroundColor(.secondary)
-        }
     }
 
     private var permissionBox: some View {
@@ -206,29 +194,129 @@ struct TimelineBar: View {
     }
 }
 
-struct WeekChart: View {
-    let days: [DayTotal]
+/// 이번 주 목표: 목표(기본 100시간)와 최소(기본 80시간)
+struct WeekPanel: View {
+    let week: WeekStatus
+    let today: TimeInterval
 
     var body: some View {
-        let maxT = max(days.map(\.seconds).max() ?? 0, 3600)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("이번 주").font(.caption).foregroundColor(.secondary)
+                    Text(Fmt.long(week.total))
+                        .font(.system(size: 28, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                }
+                Spacer()
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text("오늘").font(.caption).foregroundColor(.secondary)
+                    Text(Fmt.long(today)).font(.title3.weight(.semibold)).monospacedDigit()
+                }
+            }
+            GoalBar(total: week.total, goal: week.goal, minimum: week.minimum)
+            HStack {
+                Text(verbatim: "\(Int(week.total / week.goal * 100))%")
+                Spacer()
+                Text(verbatim: "최소 \(Int(week.minimum / 3600))시간 · 목표 \(Int(week.goal / 3600))시간")
+            }
+            .font(.caption2).foregroundColor(.secondary)
+            Text(verbatim: message)
+                .font(.callout)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var message: String {
+        let left = week.daysLeft
+        if week.toGoal == 0 { return "이번 주 목표 \(Int(week.goal / 3600))시간 달성 🎉" }
+        if week.toMinimum == 0 {
+            return "최소 목표 달성. 목표까지 \(Fmt.long(week.toGoal)) 남았어요 (남은 \(left)일, 하루 \(Fmt.hours(week.goalPerDay)))"
+        }
+        return "남은 \(left)일 동안 하루 \(Fmt.hours(week.goalPerDay))씩이면 목표, \(Fmt.hours(week.minimumPerDay))씩이면 최소 목표"
+    }
+}
+
+/// 진행 막대: 최소 목표 자리에 눈금. 최소를 넘기면 초록
+struct GoalBar: View {
+    let total: TimeInterval
+    let goal: TimeInterval
+    let minimum: TimeInterval
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width
+            let frac = goal > 0 ? min(1, total / goal) : 0
+            let minFrac = goal > 0 ? min(1, minimum / goal) : 0
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.secondary.opacity(0.15))
+                Capsule().fill(total >= minimum ? Color.green : Color.blue)
+                    .frame(width: max(0, w * frac))
+                Rectangle().fill(Color.primary.opacity(0.6))
+                    .frame(width: 2, height: 14)
+                    .offset(x: w * minFrac - 1)
+            }
+        }
+        .frame(height: 10)
+    }
+}
+
+/// 이번 주 월~일 막대. 점선은 목표 페이스(주간 목표 ÷ 7)
+struct WeekChart: View {
+    let week: WeekStatus
+
+    var body: some View {
+        let pace = week.goal / 7
+        let maxT = max(week.days.map(\.seconds).max() ?? 0, pace * 1.15, 3600)
+        let h: CGFloat = 80
         VStack(alignment: .leading, spacing: 6) {
-            Text("최근 7일").font(.caption).foregroundColor(.secondary)
-            HStack(alignment: .bottom, spacing: 8) {
-                ForEach(days) { d in
-                    VStack(spacing: 4) {
-                        Text(d.seconds >= 60 ? Fmt.clock(d.seconds) : "–")
-                            .font(.system(size: 9)).monospacedDigit().foregroundColor(.secondary)
+            Text(verbatim: "이번 주 · 점선은 하루 \(Fmt.hours(pace)) 페이스")
+                .font(.caption).foregroundColor(.secondary)
+            ZStack(alignment: .bottomLeading) {
+                HStack(alignment: .bottom, spacing: 8) {
+                    ForEach(week.days) { d in
                         RoundedRectangle(cornerRadius: 3)
-                            .fill(d.isToday ? Color.green : Color.green.opacity(0.45))
-                            .frame(height: max(2, 70 * d.seconds / maxT))
+                            .fill(color(d))
+                            .frame(height: d.isFuture ? 0 : max(2, h * d.seconds / maxT))
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+                Rectangle()
+                    .fill(Color.clear)
+                    .frame(height: 1)
+                    .overlay(
+                        Line().stroke(Color.primary.opacity(0.5), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                    )
+                    .offset(y: -h * pace / maxT)
+            }
+            .frame(height: h, alignment: .bottom)
+            HStack(spacing: 8) {
+                ForEach(week.days) { d in
+                    VStack(spacing: 1) {
                         Text(d.weekday).font(.caption2)
                             .foregroundColor(d.isToday ? .primary : .secondary)
+                        Text(d.isFuture || d.seconds < 60 ? "–" : Fmt.clock(d.seconds))
+                            .font(.system(size: 9)).monospacedDigit().foregroundColor(.secondary)
                     }
                     .frame(maxWidth: .infinity)
                 }
             }
-            .frame(height: 104, alignment: .bottom)
         }
+    }
+
+    private func color(_ d: DayTotal) -> Color {
+        if d.seconds >= week.goal / 7 { return .green }
+        return d.isToday ? .blue : Color.blue.opacity(0.5)
+    }
+}
+
+/// 가로 한 줄 (점선용)
+struct Line: Shape {
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: rect.minX, y: rect.midY))
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
+        return p
     }
 }
 
@@ -250,7 +338,8 @@ struct SettingsView: View {
             Section("측정") {
                 Stepper("자리비움: \(store.idleMinutes)분 동안 입력이 없으면 그 시간은 빼기",
                         value: $store.idleMinutes, in: 1...10)
-                Stepper("하루 목표: \(store.goalHours)시간", value: $store.goalHours, in: 1...16)
+                Stepper("주간 목표: \(store.weeklyGoal)시간", value: $store.weeklyGoal, in: 10...168, step: 5)
+                Stepper("주간 최소 목표: \(store.weeklyMinimum)시간", value: $store.weeklyMinimum, in: 5...168, step: 5)
                 Toggle("로그인할 때 자동으로 실행", isOn: $loginOn)
                     .onChange(of: loginOn) { on in setLogin(on) }
             }

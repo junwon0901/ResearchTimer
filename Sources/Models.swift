@@ -127,6 +127,12 @@ enum Fmt {
         return String(format: "%d:%02d", m / 60, m % 60)
     }
 
+    /// 하루 필요 시간: "11.9시간" / "45분"
+    static func hours(_ t: TimeInterval) -> String {
+        if t < 3600 { return "\(Int(t) / 60)분" }
+        return String(format: "%.1f시간", t / 3600)
+    }
+
     static func time(_ d: Date) -> String {
         let f = DateFormatter()
         f.dateFormat = "HH:mm"

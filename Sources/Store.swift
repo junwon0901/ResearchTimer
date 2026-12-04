@@ -27,6 +27,20 @@ struct DayTotal: Identifiable {
     let weekday: String
     let seconds: TimeInterval
     let isToday: Bool
+    let isFuture: Bool
+}
+
+/// 이번 주(월요일 시작) 진행 상황
+struct WeekStatus {
+    let days: [DayTotal]
+    let total: TimeInterval
+    let goal: TimeInterval
+    let minimum: TimeInterval
+    let daysLeft: Int                 // 오늘 포함 남은 날
+    var toGoal: TimeInterval { max(0, goal - total) }
+    var toMinimum: TimeInterval { max(0, minimum - total) }
+    var goalPerDay: TimeInterval { daysLeft > 0 ? toGoal / Double(daysLeft) : toGoal }
+    var minimumPerDay: TimeInterval { daysLeft > 0 ? toMinimum / Double(daysLeft) : toMinimum }
 }
 
 /// 기록 저장소: ~/Library/Application Support/ResearchTimer/days/YYYY-MM-DD.json
@@ -43,8 +57,12 @@ final class Store: ObservableObject {
     @Published var idleMinutes: Int {
         didSet { UserDefaults.standard.set(idleMinutes, forKey: "idleMinutes") }
     }
-    @Published var goalHours: Int {
-        didSet { UserDefaults.standard.set(goalHours, forKey: "goalHours") }
+    /// 주간 목표 / 최소 목표 (시간)
+    @Published var weeklyGoal: Int {
+        didSet { UserDefaults.standard.set(weeklyGoal, forKey: "weeklyGoal") }
+    }
+    @Published var weeklyMinimum: Int {
+        didSet { UserDefaults.standard.set(weeklyMinimum, forKey: "weeklyMinimum") }
     }
 
     private(set) var todayKey: String
@@ -60,9 +78,10 @@ final class Store: ObservableObject {
         try? FileManager.default.createDirectory(at: base.appendingPathComponent("days", isDirectory: true),
                                                  withIntermediateDirectories: true)
         let d = UserDefaults.standard
-        d.register(defaults: ["idleMinutes": 2, "goalHours": 6])
+        d.register(defaults: ["idleMinutes": 2, "weeklyGoal": 100, "weeklyMinimum": 80])
         idleMinutes = d.integer(forKey: "idleMinutes")
-        goalHours = d.integer(forKey: "goalHours")
+        weeklyGoal = d.integer(forKey: "weeklyGoal")
+        weeklyMinimum = d.integer(forKey: "weeklyMinimum")
         rules = Store.loadRules(base) ?? Rules.defaults
         let key = Store.key(Date())
         todayKey = key
@@ -217,15 +236,31 @@ final class Store: ObservableObject {
         segs.reduce(0.0) { $0 + (category(of: $1) != nil ? $1.duration : 0) }
     }
 
-    func lastDays(_ n: Int) -> [DayTotal] {
-        let cal = Calendar.current
-        let start = cal.startOfDay(for: Date())
-        return (0..<n).reversed().map { back in
-            let date = cal.date(byAdding: .day, value: -back, to: start) ?? start
+    /// 월요일에 시작하는 이번 주 7일
+    static func thisWeek(_ now: Date = Date()) -> [Date] {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = .current
+        cal.firstWeekday = 2
+        let start = cal.dateInterval(of: .weekOfYear, for: now)?.start ?? cal.startOfDay(for: now)
+        return (0..<7).map { cal.date(byAdding: .day, value: $0, to: start) ?? start }
+    }
+
+    func weekStatus() -> WeekStatus {
+        let todayStart = Calendar.current.startOfDay(for: Date())
+        var days: [DayTotal] = []
+        var total: TimeInterval = 0
+        var left = 0
+        for date in Store.thisWeek() {
             let key = Store.key(date)
-            return DayTotal(id: key, weekday: Store.weekdayFormatter.string(from: date),
-                            seconds: researchTotal(segments(for: key)), isToday: back == 0)
+            let future = date > todayStart
+            let t = future ? 0 : researchTotal(segments(for: key))
+            total += t
+            if date >= todayStart { left += 1 }
+            days.append(DayTotal(id: key, weekday: Store.weekdayFormatter.string(from: date),
+                                 seconds: t, isToday: key == todayKey, isFuture: future))
         }
+        return WeekStatus(days: days, total: total, goal: Double(weeklyGoal) * 3600,
+                          minimum: Double(weeklyMinimum) * 3600, daysLeft: left)
     }
 
     // MARK: - 내보내기

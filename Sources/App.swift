@@ -45,10 +45,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         tracker?.finish()
     }
 
-    /// 메뉴바: 오늘 연구시간. 연구 중이 아니면 흐리게
+    /// 메뉴바: "오늘 3:42 | 이번 주 52h". 연구 중이 아니면 흐리게
     func updateStatus() {
         guard let b = statusItem?.button else { return }
-        b.title = " " + Fmt.clock(store.researchTotal(store.today))
+        let week = store.weekStatus()
+        b.title = " " + Fmt.clock(store.researchTotal(store.today)) + " | \(Int(week.total / 3600))h"
         if case .researching = tracker.state {
             b.appearsDisabled = false
         } else {
