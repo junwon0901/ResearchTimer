@@ -1,0 +1,135 @@
+import SwiftUI
+
+/// 연구로 인정하는 활동 종류
+enum Activity: String, Codable, CaseIterable, Identifiable {
+    case coding, reading, writing, ai
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .coding: return "코딩·실험"
+        case .reading: return "논문 읽기"
+        case .writing: return "논문 쓰기"
+        case .ai: return "AI 도구"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .coding: return .blue
+        case .reading: return .green
+        case .writing: return .orange
+        case .ai: return .purple
+        }
+    }
+}
+
+/// 같은 앱(브라우저면 같은 사이트)을 끊김 없이 쓴 한 구간.
+/// 분류(연구인지 아닌지)는 저장하지 않고 볼 때마다 현재 규칙으로 계산한다.
+/// 그래서 규칙을 고치면 지난 기록에도 바로 반영된다.
+struct Segment: Codable {
+    var start: Date
+    var end: Date
+    var bundleID: String
+    var appName: String
+    var domain: String?
+
+    var duration: TimeInterval { max(0, end.timeIntervalSince(start)) }
+}
+
+/// 무엇을 연구로 셀지 정하는 규칙
+struct Rules: Codable, Equatable {
+    var apps: [String: Activity]      // 번들 ID → 종류
+    var appNames: [String: String]    // 번들 ID → 표시 이름
+    var domains: [String: Activity]   // 도메인(하위 도메인 포함) → 종류
+
+    static var defaults: Rules {
+        let apps: [(String, String, Activity)] = [
+            ("com.microsoft.VSCode", "Visual Studio Code", .coding),
+            ("com.todesktop.230313mzl4w4u92", "Cursor", .coding),
+            ("com.apple.dt.Xcode", "Xcode", .coding),
+            ("com.apple.Terminal", "터미널", .coding),
+            ("com.googlecode.iterm2", "iTerm2", .coding),
+            ("dev.warp.Warp-Stable", "Warp", .coding),
+            ("com.mitchellh.ghostty", "Ghostty", .coding),
+            ("com.jetbrains.pycharm", "PyCharm", .coding),
+            ("com.jetbrains.pycharm.ce", "PyCharm CE", .coding),
+            ("dev.zed.Zed", "Zed", .coding),
+            ("com.sublimetext.4", "Sublime Text", .coding),
+            ("com.apple.Preview", "미리보기", .reading),
+            ("net.sourceforge.skim-app.skim", "Skim", .reading),
+            ("com.readdle.PDFExpert-Mac", "PDF Expert", .reading),
+            ("org.zotero.zotero", "Zotero", .reading),
+            ("com.adobe.Reader", "Adobe Acrobat Reader", .reading),
+            ("com.adobe.Acrobat.Pro", "Adobe Acrobat", .reading),
+            ("com.microsoft.Word", "Microsoft Word", .writing),
+            ("com.microsoft.Powerpoint", "PowerPoint", .writing),
+            ("com.apple.iWork.Pages", "Pages", .writing),
+            ("com.apple.iWork.Keynote", "Keynote", .writing),
+            ("notion.id", "Notion", .writing),
+            ("md.obsidian", "Obsidian", .writing),
+            ("com.anthropic.claudefordesktop", "Claude", .ai),
+            ("com.openai.chat", "ChatGPT", .ai),
+        ]
+        let domains: [(String, Activity)] = [
+            // 논문 읽기
+            ("arxiv.org", .reading), ("alphaxiv.org", .reading), ("scholar.google.com", .reading),
+            ("scholar.google.co.kr", .reading), ("semanticscholar.org", .reading), ("openreview.net", .reading),
+            ("paperswithcode.com", .reading), ("ieeexplore.ieee.org", .reading), ("dl.acm.org", .reading),
+            ("sciencedirect.com", .reading), ("springer.com", .reading), ("nature.com", .reading),
+            ("science.org", .reading), ("proceedings.mlr.press", .reading), ("proceedings.neurips.cc", .reading),
+            ("openaccess.thecvf.com", .reading), ("researchgate.net", .reading), ("roboticsproceedings.org", .reading),
+            ("dbpia.co.kr", .reading), ("riss.kr", .reading), ("library.korea.ac.kr", .reading),
+            (Browser.localPDF, .reading),
+            // 코딩·실험
+            ("github.com", .coding), ("gitlab.com", .coding), ("huggingface.co", .coding),
+            ("colab.research.google.com", .coding), ("kaggle.com", .coding), ("stackoverflow.com", .coding),
+            ("pytorch.org", .coding), ("docs.python.org", .coding), ("numpy.org", .coding),
+            ("readthedocs.io", .coding), ("wandb.ai", .coding), ("ros.org", .coding),
+            ("mujoco.org", .coding), ("isaac-sim.github.io", .coding),
+            // 논문 쓰기
+            ("overleaf.com", .writing), ("docs.google.com", .writing), ("notion.so", .writing),
+            // AI 도구
+            ("claude.ai", .ai), ("chatgpt.com", .ai), ("chat.openai.com", .ai),
+            ("gemini.google.com", .ai), ("perplexity.ai", .ai),
+        ]
+        var r = Rules(apps: [:], appNames: [:], domains: [:])
+        for (id, name, c) in apps { r.apps[id] = c; r.appNames[id] = name }
+        for (d, c) in domains { r.domains[d] = c }
+        return r
+    }
+}
+
+/// 브라우저 중에서 지금 보는 주소를 읽을 수 있는 것들 (AppleScript 지원)
+enum Browser {
+    static let safari: Set<String> = ["com.apple.Safari", "com.apple.SafariTechnologyPreview"]
+    static let chromium: Set<String> = [
+        "com.google.Chrome", "com.google.Chrome.canary", "com.brave.Browser", "com.microsoft.edgemac",
+        "company.thebrowser.Browser", "com.naver.Whale", "com.vivaldi.Vivaldi", "com.operasoftware.Opera",
+    ]
+    /// 브라우저로 연 내 컴퓨터의 PDF 파일은 이 이름의 "사이트"로 기록
+    static let localPDF = "로컬 PDF 파일"
+    static func readsURL(_ id: String) -> Bool { safari.contains(id) || chromium.contains(id) }
+}
+
+enum Fmt {
+    /// "3시간 42분" / "42분"
+    static func long(_ t: TimeInterval) -> String {
+        let m = Int(t) / 60
+        if m >= 60 { return "\(m / 60)시간 \(m % 60)분" }
+        return "\(m)분"
+    }
+
+    /// 메뉴바용 "3:42"
+    static func clock(_ t: TimeInterval) -> String {
+        let m = Int(t) / 60
+        return String(format: "%d:%02d", m / 60, m % 60)
+    }
+
+    static func time(_ d: Date) -> String {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        return f.string(from: d)
+    }
+}

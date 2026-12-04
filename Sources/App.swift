@@ -1,0 +1,106 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    var store: Store!
+    var tracker: Tracker!
+    var statusItem: NSStatusItem!
+    var popover: NSPopover!
+    var settingsWindow: NSWindow?
+
+    func applicationDidFinishLaunching(_ n: Notification) {
+        // 이미 켜져 있으면 두 번 세지 않도록 종료
+        if let id = Bundle.main.bundleIdentifier,
+           NSRunningApplication.runningApplications(withBundleIdentifier: id).count > 1 {
+            NSApp.terminate(nil)
+            return
+        }
+
+        store = Store()
+        tracker = Tracker(store: store)
+
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        if let b = statusItem.button {
+            b.image = NSImage(systemSymbolName: "timer", accessibilityDescription: "연구시간")
+            b.imagePosition = .imageLeading
+            b.font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+            b.target = self
+            b.action = #selector(togglePopover(_:))
+            b.toolTip = "ResearchTimer"
+        }
+
+        popover = NSPopover()
+        popover.behavior = .transient
+        popover.animates = false
+        popover.contentViewController = NSHostingController(
+            rootView: PopoverView().environmentObject(store).environmentObject(tracker))
+
+        tracker.onTick = { [weak self] in self?.updateStatus() }
+        tracker.start()
+    }
+
+    func applicationWillTerminate(_ n: Notification) {
+        tracker?.finish()
+    }
+
+    /// 메뉴바: 오늘 연구시간. 연구 중이 아니면 흐리게
+    func updateStatus() {
+        guard let b = statusItem?.button else { return }
+        b.title = " " + Fmt.clock(store.researchTotal(store.today))
+        if case .researching = tracker.state {
+            b.appearsDisabled = false
+        } else {
+            b.appearsDisabled = true
+        }
+    }
+
+    @objc func togglePopover(_ sender: Any?) {
+        if popover.isShown {
+            popover.performClose(sender)
+        } else if let b = statusItem.button {
+            popover.show(relativeTo: b.bounds, of: b, preferredEdge: .minY)
+            popover.contentViewController?.view.window?.makeKey()
+        }
+    }
+
+    func openSettings() {
+        popover.performClose(nil)
+        if settingsWindow == nil {
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 660),
+                             styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                             backing: .buffered, defer: false)
+            w.title = "ResearchTimer 설정"
+            w.isReleasedWhenClosed = false
+            w.contentViewController = NSHostingController(rootView: SettingsView().environmentObject(store))
+            w.center()
+            settingsWindow = w
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        settingsWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    func exportCSV() {
+        popover.performClose(nil)
+        store.save()
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "연구시간-\(Store.key(Date())).csv"
+        panel.allowedContentTypes = [.commaSeparatedText]
+        NSApp.activate(ignoringOtherApps: true)
+        if panel.runModal() == .OK, let url = panel.url {
+            try? store.csv().write(to: url, atomically: true, encoding: .utf8)
+        }
+    }
+}
+
+@main
+struct ResearchTimerMain {
+    @MainActor static func main() {
+        let application = NSApplication.shared
+        let appDelegate = AppDelegate()
+        application.delegate = appDelegate
+        application.setActivationPolicy(.accessory)
+        withExtendedLifetime(appDelegate) { application.run() }
+    }
+}
