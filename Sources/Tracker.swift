@@ -185,9 +185,9 @@ final class Tracker: ObservableObject {
         }
         let seg = store.today[store.today.count - 1]
         if let c = store.category(of: seg) {
-            state = .researching(c, store.label(of: seg))
+            state = .researching(c, store.shortLabel(of: seg))
         } else {
-            state = .other(store.label(of: seg))
+            state = .other(store.shortLabel(of: seg))
         }
     }
 

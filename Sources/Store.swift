@@ -382,6 +382,11 @@ final class Store: ObservableObject {
         return place
     }
 
+    /// Short name for the status line: the app or site, without chat or window titles
+    func shortLabel(of s: Segment) -> String {
+        s.domain ?? s.appName
+    }
+
     func addRule(_ item: Item, _ c: Activity) {
         if let d = item.domain {
             rules.domains[d] = c
