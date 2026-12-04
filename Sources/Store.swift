@@ -219,7 +219,16 @@ final class Store: ObservableObject {
         if key == todayKey, let s = liveAwayStart, Date().timeIntervalSince(s) >= threshold {
             gaps.append(Gap(start: s, end: Date()))
         }
-        return gaps
+        // Merge overlaps so no stretch of away time is subtracted twice
+        var merged: [Gap] = []
+        for g in gaps.sorted(by: { $0.start < $1.start }) {
+            if let last = merged.last, g.start <= last.end {
+                merged[merged.count - 1].end = max(last.end, g.end)
+            } else {
+                merged.append(g)
+            }
+        }
+        return merged
     }
 
     /// A segment's time minus any away time inside it

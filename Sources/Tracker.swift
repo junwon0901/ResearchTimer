@@ -26,6 +26,7 @@ final class Tracker: ObservableObject {
     private var lastTick: Date?
     private var open = false          // whether the last segment in store.today is still open
     private var prevIdle: TimeInterval = 0
+    private var paused = false
     private var locked = false
     private var asleep = false
     private var sessionOff = false
@@ -57,6 +58,8 @@ final class Tracker: ObservableObject {
 
     /// Before quitting: close the open segment and save
     func finish() {
+        let idleNow = Tracker.idleSeconds()
+        if idleNow >= Store.minGap { store.addGap(start: Date().addingTimeInterval(-idleNow), end: Date()) }
         close(at: Date())
         store.save()
     }
@@ -98,7 +101,12 @@ final class Tracker: ObservableObject {
         }
         // If the timer stalled for a while (e.g. sleep), do not count the gap
         let prevTick = lastTick
-        if let lt = prevTick, now.timeIntervalSince(lt) > 15 { close(at: lt) }
+        if let lt = prevTick, now.timeIntervalSince(lt) > 15 {
+            // An input gap that was going on when the timer stopped would otherwise never be logged
+            if prevIdle >= Store.minGap { store.addGap(start: lt.addingTimeInterval(-prevIdle), end: lt) }
+            prevIdle = 0
+            close(at: lt)
+        }
         lastTick = now
 
         let key = Store.key(now)
@@ -108,12 +116,21 @@ final class Tracker: ObservableObject {
         }
 
         if locked || asleep || sessionOff {
+            if !paused {
+                // Log the input gap that led up to the lock or sleep (e.g. the screen locked
+                // itself after you left); without this it counted as research time
+                paused = true
+                let idleNow = Tracker.idleSeconds()
+                if idleNow >= Store.minGap { store.addGap(start: now.addingTimeInterval(-idleNow), end: now) }
+            }
             close(at: now)
             store.liveAwayStart = nil
             prevIdle = 0
             state = .paused(locked ? "화면 잠김" : (asleep ? "잠자기" : "다른 사용자"))
             return
         }
+
+        paused = false
 
         // Input gaps: when input resumes after a minute or more, log the gap that just ended
         let idleFor = Tracker.idleSeconds()
