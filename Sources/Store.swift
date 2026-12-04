@@ -12,7 +12,7 @@ struct Item: Identifiable {
     var seconds: TimeInterval
 
     /// A browser whose address could not be read has nothing to attach a rule to
-    var canAdd: Bool { domain != nil || !Browser.readsURL(bundleID) }
+    var canAdd: Bool { (domain != nil || !Browser.readsURL(bundleID)) && !label.hasSuffix("(대화 제목 확인 불가)") }
 }
 
 struct Summary {
@@ -36,12 +36,11 @@ struct WeekStatus {
     let days: [DayTotal]
     let total: TimeInterval
     let goal: TimeInterval
-    let minimum: TimeInterval
     let daysLeft: Int                 // remaining days, including today
+    let firstWeek: Bool               // tracking started partway through this week
+    let firstDayLabel: String         // weekday tracking started, e.g. "토"
     var toGoal: TimeInterval { max(0, goal - total) }
-    var toMinimum: TimeInterval { max(0, minimum - total) }
     var goalPerDay: TimeInterval { daysLeft > 0 ? toGoal / Double(daysLeft) : toGoal }
-    var minimumPerDay: TimeInterval { daysLeft > 0 ? toMinimum / Double(daysLeft) : toMinimum }
 }
 
 /// Log storage: ~/Library/Application Support/ResearchTimer/days/YYYY-MM-DD.json
@@ -58,13 +57,12 @@ final class Store: ObservableObject {
     @Published var idleMinutes: Int {
         didSet { UserDefaults.standard.set(idleMinutes, forKey: "idleMinutes") }
     }
-    /// Weekly target / weekly minimum (hours)
+    /// Weekly goal (hours)
     @Published var weeklyGoal: Int {
         didSet { UserDefaults.standard.set(weeklyGoal, forKey: "weeklyGoal") }
     }
-    @Published var weeklyMinimum: Int {
-        didSet { UserDefaults.standard.set(weeklyMinimum, forKey: "weeklyMinimum") }
-    }
+    /// The day tracking started; the first week is partial
+    let firstDay: Date
 
     private(set) var todayKey: String
     private var pastCache: [String: [Segment]] = [:]
@@ -98,10 +96,15 @@ final class Store: ObservableObject {
         try? FileManager.default.createDirectory(at: base.appendingPathComponent("days", isDirectory: true),
                                                  withIntermediateDirectories: true)
         let d = UserDefaults.standard
-        d.register(defaults: ["idleMinutes": 2, "weeklyGoal": 100, "weeklyMinimum": 80])
+        d.register(defaults: ["idleMinutes": 2, "weeklyGoal": 80])
         idleMinutes = d.integer(forKey: "idleMinutes")
         weeklyGoal = d.integer(forKey: "weeklyGoal")
-        weeklyMinimum = d.integer(forKey: "weeklyMinimum")
+        if let first = d.object(forKey: "firstDay") as? Date {
+            firstDay = first
+        } else {
+            firstDay = Calendar.current.startOfDay(for: Date())
+            d.set(firstDay, forKey: "firstDay")
+        }
         rules = Store.loadRules(base) ?? Rules.defaults
         let key = Store.key(Date())
         todayKey = key
@@ -273,6 +276,9 @@ final class Store: ObservableObject {
 
     func label(of s: Segment) -> String {
         if let t = s.title { return t }
+        if rules.judgeAITitles, baseCategory(bundleID: s.bundleID, domain: s.domain) == .ai {
+            return "\(s.domain ?? s.appName) (대화 제목 확인 불가)"
+        }
         if let d = s.domain { return d }
         if Browser.readsURL(s.bundleID) { return "\(s.appName) (주소 확인 불가)" }
         return s.appName
@@ -342,8 +348,10 @@ final class Store: ObservableObject {
             days.append(DayTotal(id: key, weekday: Store.weekdayFormatter.string(from: date),
                                  seconds: t, isToday: key == todayKey, isFuture: future))
         }
-        return WeekStatus(days: days, total: total, goal: Double(weeklyGoal) * 3600,
-                          minimum: Double(weeklyMinimum) * 3600, daysLeft: left)
+        let week = Store.thisWeek()
+        return WeekStatus(days: days, total: total, goal: Double(weeklyGoal) * 3600, daysLeft: left,
+                          firstWeek: firstDay > (week.first ?? firstDay),
+                          firstDayLabel: Store.weekdayFormatter.string(from: firstDay))
     }
 
     // MARK: - Export

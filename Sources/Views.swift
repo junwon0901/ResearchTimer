@@ -21,6 +21,9 @@ struct PopoverView: View {
                     Text("대화 주제 판단 중…").font(.caption).foregroundColor(.secondary)
                 }
                 if tracker.urlPermissionDenied { permissionBox }
+                if !WindowTitle.isTrusted && s.otherItems.contains(where: { $0.label.hasSuffix("(대화 제목 확인 불가)") }) {
+                    accessibilityBox
+                }
                 TimelineBar(blocks: store.today.map {
                     TimeBlock(start: $0.start, end: $0.end,
                               color: store.category(of: $0)?.color ?? Color.gray.opacity(0.35))
@@ -44,6 +47,23 @@ struct PopoverView: View {
                 .fixedSize(horizontal: false, vertical: true)
             Button("시스템 설정 열기") {
                 if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation") {
+                    NSWorkspace.shared.open(url)
+                }
+            }
+            .font(.caption)
+        }
+        .padding(10)
+        .background(Color.orange.opacity(0.15))
+        .cornerRadius(8)
+    }
+
+    private var accessibilityBox: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Claude·ChatGPT 앱의 대화 제목을 읽지 못해서 앱에서 한 대화는 연구로 세지 않고 있어요. 시스템 설정 › 개인정보 보호 및 보안 › 손쉬운 사용에서 ResearchTimer를 켜 주세요.")
+                .font(.caption)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("시스템 설정 열기") {
+                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
                     NSWorkspace.shared.open(url)
                 }
             }
@@ -206,7 +226,7 @@ struct TimelineBar: View {
     }
 }
 
-/// Weekly goal panel: target (default 100 h) and minimum (default 80 h)
+/// Weekly goal panel (default 80 h)
 struct WeekPanel: View {
     let week: WeekStatus
     let today: TimeInterval
@@ -226,11 +246,11 @@ struct WeekPanel: View {
                     Text(Fmt.long(today)).font(.title3.weight(.semibold)).monospacedDigit()
                 }
             }
-            GoalBar(total: week.total, goal: week.goal, minimum: week.minimum)
+            GoalBar(total: week.total, goal: week.goal)
             HStack {
                 Text(verbatim: "\(Int(week.total / week.goal * 100))%")
                 Spacer()
-                Text(verbatim: "최소 \(Int(week.minimum / 3600))시간 · 목표 \(Int(week.goal / 3600))시간")
+                Text(verbatim: "목표 \(Int(week.goal / 3600))시간")
             }
             .font(.caption2).foregroundColor(.secondary)
             Text(verbatim: message)
@@ -240,33 +260,33 @@ struct WeekPanel: View {
     }
 
     private var message: String {
-        let left = week.daysLeft
-        if week.toGoal == 0 { return "이번 주 목표 \(Int(week.goal / 3600))시간 달성 🎉" }
-        if week.toMinimum == 0 {
-            return "최소 목표 달성. 목표까지 \(Fmt.long(week.toGoal)) 남았어요 (남은 \(left)일, 하루 \(Fmt.hours(week.goalPerDay)))"
+        let goalH = Int(week.goal / 3600)
+        if week.toGoal == 0 { return "이번 주 목표 \(goalH)시간 달성 🎉" }
+        if week.firstWeek {
+            return "\(week.firstDayLabel)요일부터 기록을 시작해서 이번 주는 목표 계산에서 빼요. 다음 주 월요일부터 \(goalH)시간을 셉니다."
         }
-        return "남은 \(left)일 동안 하루 \(Fmt.hours(week.goalPerDay))씩이면 목표, \(Fmt.hours(week.minimumPerDay))씩이면 최소 목표"
+        let left = week.daysLeft
+        // More than this per day is not a realistic plan; say so instead of showing an impossible number
+        if week.goalPerDay > 16 * 3600 {
+            return "목표까지 \(Fmt.long(week.toGoal)) 남았어요. 남은 \(left)일로는 하루 \(Fmt.hours(week.goalPerDay))이 필요해서 이번 주 안에는 어려워요."
+        }
+        let todayNote = left > 0 ? "오늘 포함 " : ""
+        return "목표까지 \(Fmt.long(week.toGoal)) 남았어요. \(todayNote)남은 \(left)일 동안 하루 \(Fmt.hours(week.goalPerDay))씩이면 돼요."
     }
 }
 
-/// Progress bar with a tick at the minimum; turns green once the minimum is reached
+/// Progress toward the weekly goal; turns green once reached
 struct GoalBar: View {
     let total: TimeInterval
     let goal: TimeInterval
-    let minimum: TimeInterval
 
     var body: some View {
         GeometryReader { geo in
-            let w = geo.size.width
             let frac = goal > 0 ? min(1, total / goal) : 0
-            let minFrac = goal > 0 ? min(1, minimum / goal) : 0
             ZStack(alignment: .leading) {
                 Capsule().fill(Color.secondary.opacity(0.15))
-                Capsule().fill(total >= minimum ? Color.green : Color.blue)
-                    .frame(width: max(0, w * frac))
-                Rectangle().fill(Color.primary.opacity(0.6))
-                    .frame(width: 2, height: 14)
-                    .offset(x: w * minFrac - 1)
+                Capsule().fill(total >= goal ? Color.green : Color.blue)
+                    .frame(width: max(0, geo.size.width * frac))
             }
         }
         .frame(height: 10)
@@ -317,6 +337,7 @@ struct WeekChart: View {
     }
 
     private func color(_ d: DayTotal) -> Color {
+        if d.seconds < 60 { return Color.secondary.opacity(0.2) }
         if d.seconds >= week.goal / 7 { return .green }
         return d.isToday ? .blue : Color.blue.opacity(0.5)
     }
@@ -353,7 +374,6 @@ struct SettingsView: View {
                 Stepper("자리비움: \(store.idleMinutes)분 동안 입력이 없으면 그 시간은 빼기",
                         value: $store.idleMinutes, in: 1...10)
                 Stepper("주간 목표: \(store.weeklyGoal)시간", value: $store.weeklyGoal, in: 10...168, step: 5)
-                Stepper("주간 최소 목표: \(store.weeklyMinimum)시간", value: $store.weeklyMinimum, in: 5...168, step: 5)
                 Toggle("로그인할 때 자동으로 실행", isOn: $loginOn)
                     .onChange(of: loginOn) { on in setLogin(on) }
             }

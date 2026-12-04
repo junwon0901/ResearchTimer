@@ -45,12 +45,12 @@ Supported browsers: Safari (and Safari Technology Preview), plus Chrome, Arc, Ed
 
 ## What you see
 The menu bar shows **today | this week**, e.g. `⏱ 3:42 | 52h`, dimmed when you are not researching. Click it for:
-- **Weekly goal**: 100 hours target, 80 hours minimum by default (weeks start on Monday; change in Settings). The bar has a tick at the minimum and turns green once you pass it
-- How many hours a day you need for the rest of the week to reach the target and the minimum
+- **Weekly goal**: 80 hours by default (weeks start on Monday; change in Settings). The bar turns green once you reach it
+- How many hours a day you need for the rest of the week; the week you start using the app is partial and is not counted toward the goal
 - Current state (measuring / not research / away / paused) and today's timeline
 - Time per type and the top apps and sites you researched in
 - **Not counted** list with a `+` button to add a missing app or site as research (past logs update immediately)
-- Monday–Sunday bar chart with a dashed daily pace line (100 h/week = 14.3 h/day), CSV export
+- Monday–Sunday bar chart with a dashed daily pace line (80 h/week = 11.4 h/day), CSV export
 
 ## Permissions
 - **Automation (Safari)**: the first time Safari is in front, macOS asks whether ResearchTimer may control Safari. Allow it so websites can be checked. If you declined, enable it in System Settings › Privacy & Security › Automation. Only the domain is stored, never the full URL.
