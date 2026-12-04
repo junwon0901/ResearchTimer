@@ -1,7 +1,7 @@
 #!/bin/bash
-# ResearchTimer를 빌드해서 /Applications 에 설치하고 실행합니다.
-# 사용법: ./build.sh (이 폴더에서)
-#         RT_NO_INSTALL=1 ./build.sh   -> dist/ResearchTimer.app 만 만듦 (릴리스용)
+# Builds ResearchTimer, installs it into /Applications and launches it.
+# Usage: ./build.sh (run from this folder)
+#        RT_NO_INSTALL=1 ./build.sh   -> only builds dist/ResearchTimer.app (used for releases)
 set -e
 cd "$(dirname "$0")"
 
@@ -15,9 +15,9 @@ WORK="$(mktemp -d)"
 APP="$WORK/ResearchTimer.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
-echo "⏱  ResearchTimer $VERSION 컴파일 중..."
+echo "⏱  Compiling ResearchTimer $VERSION..."
 if [ -n "$RT_NO_INSTALL" ]; then
-  # 릴리스: Apple 실리콘 + 인텔 유니버설 바이너리
+  # Release: universal binary for Apple silicon and Intel
   swiftc -O -parse-as-library -target arm64-apple-macos13.0 -o "$WORK/rt-arm64" Sources/*.swift
   swiftc -O -parse-as-library -target x86_64-apple-macos13.0 -o "$WORK/rt-x86_64" Sources/*.swift
   lipo -create "$WORK/rt-arm64" "$WORK/rt-x86_64" -output "$APP/Contents/MacOS/ResearchTimer"
@@ -50,11 +50,11 @@ if [ -n "$RT_NO_INSTALL" ]; then
   rm -rf dist && mkdir -p dist
   cp -R "$APP" dist/ResearchTimer.app
   rm -rf "$WORK"
-  echo "✅ 빌드 완료: dist/ResearchTimer.app ($VERSION)"
+  echo "✅ Built: dist/ResearchTimer.app (version $VERSION)"
   exit 0
 fi
 
-# 켜져 있는 이전 버전을 끄고 바꿔 끼움 (종료할 때 기록은 저장됨)
+# Quit the running copy (it saves its log on quit) and replace it
 osascript -e 'quit app id "com.junwon.researchtimer"' >/dev/null 2>&1 || true
 sleep 1
 pkill -x ResearchTimer 2>/dev/null || true
@@ -62,5 +62,5 @@ rm -rf "$DEST/ResearchTimer.app"
 cp -R "$APP" "$DEST/ResearchTimer.app"
 rm -rf "$WORK"
 
-echo "✅ 설치 완료: $DEST/ResearchTimer.app"
+echo "✅ Installed: $DEST/ResearchTimer.app"
 open "$DEST/ResearchTimer.app"

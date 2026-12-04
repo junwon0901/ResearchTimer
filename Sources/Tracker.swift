@@ -1,12 +1,12 @@
 import AppKit
 import CoreGraphics
 
-/// 1초마다 지금 앞에 떠 있는 앱(브라우저면 사이트)을 보고 기록한다.
-/// 측정 기준:
-///  - 키보드·마우스 입력이 설정한 시간(기본 2분) 동안 없으면 자리비움. 마지막 입력 이후로 이미 센 시간도 되돌려 뺀다
-///  - 화면 잠금, 잠자기, 화면 꺼짐, 다른 사용자로 전환 중에는 세지 않는다
-///  - 브라우저는 주소를 확인한 연구 사이트만 센다. 주소를 못 읽으면 세지 않는다
-///  - 손으로 시간을 더하는 기능은 없다
+/// Every second, records the frontmost app (or, in a browser, the site).
+/// Measurement rules:
+///  - No keyboard or mouse input for the set time (default 2 min) means away; time counted since the last input is removed
+///  - Nothing is counted while the screen is locked, the Mac sleeps, the display is off, or another user is active
+///  - In browsers, only verified research sites count; an unreadable address does not count
+///  - There is no manual time entry
 @MainActor
 final class Tracker: ObservableObject {
     enum State: Equatable {
@@ -24,7 +24,7 @@ final class Tracker: ObservableObject {
     let store: Store
     private var timer: Timer?
     private var lastTick: Date?
-    private var open = false          // store.today 의 마지막 구간이 아직 이어지는 중인지
+    private var open = false          // whether the last segment in store.today is still open
     private var idle = false
     private var locked = false
     private var asleep = false
@@ -55,7 +55,7 @@ final class Tracker: ObservableObject {
         tick()
     }
 
-    /// 종료 직전: 열려 있는 구간을 닫고 저장
+    /// Before quitting: close the open segment and save
     func finish() {
         close(at: Date())
         store.save()
@@ -79,7 +79,7 @@ final class Tracker: ObservableObject {
         if locked { store.save() }
     }
 
-    /// 마지막 키보드·마우스·트랙패드 입력 후 지난 초 (권한 필요 없음)
+    /// Seconds since the last keyboard, mouse or trackpad input (no permission needed)
     static func idleSeconds() -> TimeInterval {
         let anyInput = CGEventType(rawValue: ~0)!
         return CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInput)
@@ -92,7 +92,7 @@ final class Tracker: ObservableObject {
             if ticks % 30 == 0 { store.save() }
             onTick?()
         }
-        // 타이머가 오래 멈춰 있었다면(잠자기 등) 그 사이는 세지 않음
+        // If the timer stalled for a while (e.g. sleep), do not count the gap
         if let lt = lastTick, now.timeIntervalSince(lt) > 15 { close(at: lt) }
         lastTick = now
 
@@ -159,7 +159,7 @@ final class Tracker: ObservableObject {
     }
 }
 
-/// AppleScript로 브라우저의 지금 탭 주소를 읽는다. 처음 한 번 "자동화" 권한을 물어본다.
+/// Reads the current tab's address via AppleScript. macOS asks for Automation permission once.
 @MainActor
 final class URLReader {
     static let shared = URLReader()

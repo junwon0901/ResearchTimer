@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 연구로 인정하는 활동 종류
+/// Kinds of activity that count as research
 enum Activity: String, Codable, CaseIterable, Identifiable {
     case coding, reading, writing, ai
 
@@ -25,9 +25,9 @@ enum Activity: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-/// 같은 앱(브라우저면 같은 사이트)을 끊김 없이 쓴 한 구간.
-/// 분류(연구인지 아닌지)는 저장하지 않고 볼 때마다 현재 규칙으로 계산한다.
-/// 그래서 규칙을 고치면 지난 기록에도 바로 반영된다.
+/// One uninterrupted stretch in the same app (or, in a browser, the same site).
+/// The category is not stored; it is computed from the current rules whenever it is shown,
+/// so editing the rules immediately updates past logs as well.
 struct Segment: Codable {
     var start: Date
     var end: Date
@@ -38,11 +38,11 @@ struct Segment: Codable {
     var duration: TimeInterval { max(0, end.timeIntervalSince(start)) }
 }
 
-/// 무엇을 연구로 셀지 정하는 규칙
+/// Rules that decide what counts as research
 struct Rules: Codable, Equatable {
-    var apps: [String: Activity]      // 번들 ID → 종류
-    var appNames: [String: String]    // 번들 ID → 표시 이름
-    var domains: [String: Activity]   // 도메인(하위 도메인 포함) → 종류
+    var apps: [String: Activity]      // bundle ID → activity
+    var appNames: [String: String]    // bundle ID → display name
+    var domains: [String: Activity]   // domain (including subdomains) → activity
 
     static var defaults: Rules {
         let apps: [(String, String, Activity)] = [
@@ -73,7 +73,7 @@ struct Rules: Codable, Equatable {
             ("com.openai.chat", "ChatGPT", .ai),
         ]
         let domains: [(String, Activity)] = [
-            // 논문 읽기
+            // Reading papers
             ("arxiv.org", .reading), ("alphaxiv.org", .reading), ("scholar.google.com", .reading),
             ("scholar.google.co.kr", .reading), ("semanticscholar.org", .reading), ("openreview.net", .reading),
             ("paperswithcode.com", .reading), ("ieeexplore.ieee.org", .reading), ("dl.acm.org", .reading),
@@ -82,15 +82,15 @@ struct Rules: Codable, Equatable {
             ("openaccess.thecvf.com", .reading), ("researchgate.net", .reading), ("roboticsproceedings.org", .reading),
             ("dbpia.co.kr", .reading), ("riss.kr", .reading), ("library.korea.ac.kr", .reading),
             (Browser.localPDF, .reading),
-            // 코딩·실험
+            // Coding & experiments
             ("github.com", .coding), ("gitlab.com", .coding), ("huggingface.co", .coding),
             ("colab.research.google.com", .coding), ("kaggle.com", .coding), ("stackoverflow.com", .coding),
             ("pytorch.org", .coding), ("docs.python.org", .coding), ("numpy.org", .coding),
             ("readthedocs.io", .coding), ("wandb.ai", .coding), ("ros.org", .coding),
             ("mujoco.org", .coding), ("isaac-sim.github.io", .coding),
-            // 논문 쓰기
+            // Writing
             ("overleaf.com", .writing), ("docs.google.com", .writing), ("notion.so", .writing),
-            // AI 도구
+            // AI tools
             ("claude.ai", .ai), ("chatgpt.com", .ai), ("chat.openai.com", .ai),
             ("gemini.google.com", .ai), ("perplexity.ai", .ai),
         ]
@@ -101,33 +101,33 @@ struct Rules: Codable, Equatable {
     }
 }
 
-/// 브라우저 중에서 지금 보는 주소를 읽을 수 있는 것들 (AppleScript 지원)
+/// Browsers whose current address can be read (via AppleScript)
 enum Browser {
     static let safari: Set<String> = ["com.apple.Safari", "com.apple.SafariTechnologyPreview"]
     static let chromium: Set<String> = [
         "com.google.Chrome", "com.google.Chrome.canary", "com.brave.Browser", "com.microsoft.edgemac",
         "company.thebrowser.Browser", "com.naver.Whale", "com.vivaldi.Vivaldi", "com.operasoftware.Opera",
     ]
-    /// 브라우저로 연 내 컴퓨터의 PDF 파일은 이 이름의 "사이트"로 기록
+    /// Local PDF files opened in a browser are logged under this "site" name
     static let localPDF = "로컬 PDF 파일"
     static func readsURL(_ id: String) -> Bool { safari.contains(id) || chromium.contains(id) }
 }
 
 enum Fmt {
-    /// "3시간 42분" / "42분"
+    /// Long duration, e.g. "3시간 42분" / "42분"
     static func long(_ t: TimeInterval) -> String {
         let m = Int(t) / 60
         if m >= 60 { return "\(m / 60)시간 \(m % 60)분" }
         return "\(m)분"
     }
 
-    /// 메뉴바용 "3:42"
+    /// Menu bar clock, e.g. "3:42"
     static func clock(_ t: TimeInterval) -> String {
         let m = Int(t) / 60
         return String(format: "%d:%02d", m / 60, m % 60)
     }
 
-    /// 하루 필요 시간: "11.9시간" / "45분"
+    /// Hours needed per day, e.g. "11.9시간" / "45분"
     static func hours(_ t: TimeInterval) -> String {
         if t < 3600 { return "\(Int(t) / 60)분" }
         return String(format: "%.1f시간", t / 3600)

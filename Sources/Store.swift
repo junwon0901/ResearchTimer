@@ -1,7 +1,7 @@
 import Foundation
 import AppKit
 
-/// 화면에 보여줄 묶음 (앱 하나, 또는 브라우저의 사이트 하나)
+/// A row in the summary: one app, or one site in a browser
 struct Item: Identifiable {
     let id: String
     let label: String
@@ -10,7 +10,7 @@ struct Item: Identifiable {
     let category: Activity?
     var seconds: TimeInterval
 
-    /// 주소를 못 읽은 브라우저는 규칙을 붙일 대상이 없음
+    /// A browser whose address could not be read has nothing to attach a rule to
     var canAdd: Bool { domain != nil || !Browser.readsURL(bundleID) }
 }
 
@@ -30,20 +30,20 @@ struct DayTotal: Identifiable {
     let isFuture: Bool
 }
 
-/// 이번 주(월요일 시작) 진행 상황
+/// Progress for the current week (starting Monday)
 struct WeekStatus {
     let days: [DayTotal]
     let total: TimeInterval
     let goal: TimeInterval
     let minimum: TimeInterval
-    let daysLeft: Int                 // 오늘 포함 남은 날
+    let daysLeft: Int                 // remaining days, including today
     var toGoal: TimeInterval { max(0, goal - total) }
     var toMinimum: TimeInterval { max(0, minimum - total) }
     var goalPerDay: TimeInterval { daysLeft > 0 ? toGoal / Double(daysLeft) : toGoal }
     var minimumPerDay: TimeInterval { daysLeft > 0 ? toMinimum / Double(daysLeft) : toMinimum }
 }
 
-/// 기록 저장소: ~/Library/Application Support/ResearchTimer/days/YYYY-MM-DD.json
+/// Log storage: ~/Library/Application Support/ResearchTimer/days/YYYY-MM-DD.json
 @MainActor
 final class Store: ObservableObject {
     @Published var rules: Rules {
@@ -57,7 +57,7 @@ final class Store: ObservableObject {
     @Published var idleMinutes: Int {
         didSet { UserDefaults.standard.set(idleMinutes, forKey: "idleMinutes") }
     }
-    /// 주간 목표 / 최소 목표 (시간)
+    /// Weekly target / weekly minimum (hours)
     @Published var weeklyGoal: Int {
         didSet { UserDefaults.standard.set(weeklyGoal, forKey: "weeklyGoal") }
     }
@@ -88,7 +88,7 @@ final class Store: ObservableObject {
         today = Store.read(base, key)
     }
 
-    // MARK: - 날짜
+    // MARK: - Dates
 
     private static let keyFormatter: DateFormatter = {
         let f = DateFormatter()
@@ -106,7 +106,7 @@ final class Store: ObservableObject {
 
     static func key(_ d: Date) -> String { keyFormatter.string(from: d) }
 
-    // MARK: - 파일
+    // MARK: - Files
 
     private static func read(_ dir: URL, _ key: String) -> [Segment] {
         let url = dir.appendingPathComponent("days/\(key).json")
@@ -123,7 +123,7 @@ final class Store: ObservableObject {
         try? data.write(to: daysDir.appendingPathComponent("\(todayKey).json"), options: .atomic)
     }
 
-    /// 자정이 지나면 오늘 기록을 닫고 새 날로 넘어감
+    /// After midnight, close today's log and start a new day
     func rollOver(to key: String) {
         save()
         pastCache[todayKey] = today
@@ -152,7 +152,7 @@ final class Store: ObservableObject {
         }
     }
 
-    /// 자리를 비운 게 확인되면, 마지막 입력 이후로 이미 센 시간을 되돌려 뺌
+    /// Once the user is confirmed away, remove time already counted since the last input
     func trim(after cutoff: Date) {
         var changed = false
         for i in today.indices where today[i].end > cutoff {
@@ -162,14 +162,14 @@ final class Store: ObservableObject {
         if changed { today.removeAll { $0.duration < 0.5 } }
     }
 
-    // MARK: - 분류
+    // MARK: - Classification
 
     func category(bundleID: String, domain: String?) -> Activity? {
         let k = bundleID + "|" + (domain ?? "")
         if let hit = categoryCache[k] { return hit }
         let c: Activity?
         if Browser.readsURL(bundleID) {
-            // 브라우저는 사이트로만 판단. 주소를 못 읽으면 연구로 안 셈
+            // Browsers are judged by site only; an unreadable address does not count
             c = domain.flatMap { domainCategory($0) }
         } else {
             c = rules.apps[bundleID]
@@ -180,7 +180,7 @@ final class Store: ObservableObject {
 
     func category(of s: Segment) -> Activity? { category(bundleID: s.bundleID, domain: s.domain) }
 
-    /// 가장 길게 일치하는 규칙이 이김 (scholar.google.com 이 google.com 보다 우선)
+    /// The longest matching rule wins (scholar.google.com beats google.com)
     private func domainCategory(_ host: String) -> Activity? {
         var best: (len: Int, cat: Activity)?
         for (d, c) in rules.domains where host == d || host.hasSuffix("." + d) {
@@ -204,7 +204,7 @@ final class Store: ObservableObject {
         }
     }
 
-    // MARK: - 집계
+    // MARK: - Totals
 
     func summary(_ segs: [Segment]) -> Summary {
         var s = Summary()
@@ -236,7 +236,7 @@ final class Store: ObservableObject {
         segs.reduce(0.0) { $0 + (category(of: $1) != nil ? $1.duration : 0) }
     }
 
-    /// 월요일에 시작하는 이번 주 7일
+    /// The seven days of the current week, starting Monday
     static func thisWeek(_ now: Date = Date()) -> [Date] {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = .current
@@ -263,7 +263,7 @@ final class Store: ObservableObject {
                           minimum: Double(weeklyMinimum) * 3600, daysLeft: left)
     }
 
-    // MARK: - 내보내기
+    // MARK: - Export
 
     func csv() -> String {
         var out = "\u{FEFF}date,start,end,seconds,category,app,bundle_id,domain\n"

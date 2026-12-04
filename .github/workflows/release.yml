@@ -1,7 +1,7 @@
 name: Build
 
-# main에 푸시할 때마다 macOS에서 빌드해서 컴파일 오류를 잡습니다.
-# VERSION 파일의 버전으로 아직 릴리스가 없으면 ResearchTimer.zip 을 릴리스 "v<VERSION>"에 올립니다.
+# Every push to main is built on macOS to catch compile errors.
+# If no release exists yet for the version in VERSION, ResearchTimer.zip is published as release "v<VERSION>".
 on:
   push:
     branches: [main]

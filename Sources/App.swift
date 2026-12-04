@@ -11,7 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var settingsWindow: NSWindow?
 
     func applicationDidFinishLaunching(_ n: Notification) {
-        // 이미 켜져 있으면 두 번 세지 않도록 종료
+        // Quit if another copy is already running, so time is not counted twice
         if let id = Bundle.main.bundleIdentifier,
            NSRunningApplication.runningApplications(withBundleIdentifier: id).count > 1 {
             NSApp.terminate(nil)
@@ -45,7 +45,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         tracker?.finish()
     }
 
-    /// 메뉴바: "오늘 3:42 | 이번 주 52h". 연구 중이 아니면 흐리게
+    /// Menu bar: "today | this week", e.g. "3:42 | 52h". Dimmed when not researching
     func updateStatus() {
         guard let b = statusItem?.button else { return }
         let week = store.weekStatus()

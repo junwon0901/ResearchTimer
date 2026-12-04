@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 import ServiceManagement
 
-// MARK: - 메뉴바 팝오버
+// MARK: - Menu bar popover
 
 struct PopoverView: View {
     @EnvironmentObject var store: Store
@@ -154,7 +154,7 @@ struct TimeBlock {
     let color: Color
 }
 
-/// 오늘 하루를 가로 막대로: 색칠된 곳이 연구, 회색이 연구 아님, 빈 곳이 자리비움
+/// Today as a horizontal bar: colored = research, gray = not research, empty = away
 struct TimelineBar: View {
     let blocks: [TimeBlock]
 
@@ -194,7 +194,7 @@ struct TimelineBar: View {
     }
 }
 
-/// 이번 주 목표: 목표(기본 100시간)와 최소(기본 80시간)
+/// Weekly goal panel: target (default 100 h) and minimum (default 80 h)
 struct WeekPanel: View {
     let week: WeekStatus
     let today: TimeInterval
@@ -237,7 +237,7 @@ struct WeekPanel: View {
     }
 }
 
-/// 진행 막대: 최소 목표 자리에 눈금. 최소를 넘기면 초록
+/// Progress bar with a tick at the minimum; turns green once the minimum is reached
 struct GoalBar: View {
     let total: TimeInterval
     let goal: TimeInterval
@@ -261,7 +261,7 @@ struct GoalBar: View {
     }
 }
 
-/// 이번 주 월~일 막대. 점선은 목표 페이스(주간 목표 ÷ 7)
+/// Monday–Sunday bars; the dashed line is the target pace (weekly target ÷ 7)
 struct WeekChart: View {
     let week: WeekStatus
 
@@ -310,7 +310,7 @@ struct WeekChart: View {
     }
 }
 
-/// 가로 한 줄 (점선용)
+/// A horizontal line (for the dashed pace line)
 struct Line: Shape {
     func path(in rect: CGRect) -> Path {
         var p = Path()
@@ -320,7 +320,7 @@ struct Line: Shape {
     }
 }
 
-// MARK: - 설정
+// MARK: - Settings
 
 struct RunningApp: Hashable {
     let id: String
