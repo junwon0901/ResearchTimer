@@ -17,6 +17,9 @@ struct PopoverView: View {
             VStack(alignment: .leading, spacing: 16) {
                 WeekPanel(week: w, today: s.research)
                 StateLine(state: tracker.state)
+                if store.pendingChats(store.today) > 0 {
+                    Text("대화 주제 판단 중…").font(.caption).foregroundColor(.secondary)
+                }
                 if tracker.urlPermissionDenied { permissionBox }
                 TimelineBar(blocks: store.today.map {
                     TimeBlock(start: $0.start, end: $0.end,
@@ -75,6 +78,11 @@ struct PopoverView: View {
                     Text(item.label).font(.callout).lineLimit(1).truncationMode(.middle)
                     Spacer()
                     Text(Fmt.long(item.seconds)).font(.callout).monospacedDigit().foregroundColor(.secondary)
+                    if let title = item.title {
+                        Button { store.setChat(title, research: false) } label: { Image(systemName: "minus.circle") }
+                            .buttonStyle(.borderless)
+                            .help("이 대화는 연구 아님")
+                    }
                 }
             }
         }
@@ -89,7 +97,11 @@ struct PopoverView: View {
                     Text(item.label).font(.callout).lineLimit(1).truncationMode(.middle)
                     Spacer()
                     Text(Fmt.long(item.seconds)).font(.callout).monospacedDigit().foregroundColor(.secondary)
-                    if item.canAdd {
+                    if let title = item.title {
+                        Button { store.setChat(title, research: true) } label: { Image(systemName: "plus.circle") }
+                            .buttonStyle(.borderless)
+                            .help("이 대화는 연구")
+                    } else if item.canAdd {
                         Menu {
                             ForEach(Activity.allCases) { c in
                                 Button(c.label) { store.addRule(item, c) }
@@ -332,6 +344,8 @@ struct SettingsView: View {
     @State private var newDomain = ""
     @State private var newDomainCat: Activity = .reading
     @State private var loginOn = SMAppService.mainApp.status == .enabled
+    @State private var descriptionDraft = ""
+    @State private var keywordsDraft = ""
 
     var body: some View {
         Form {
@@ -342,6 +356,67 @@ struct SettingsView: View {
                 Stepper("주간 최소 목표: \(store.weeklyMinimum)시간", value: $store.weeklyMinimum, in: 5...168, step: 5)
                 Toggle("로그인할 때 자동으로 실행", isOn: $loginOn)
                     .onChange(of: loginOn) { on in setLogin(on) }
+            }
+
+            Section("AI 대화") {
+                Toggle("대화마다 주제를 보고 연구인지 판단", isOn: $store.rules.judgeAITitles)
+                Text(OnDeviceModel.statusText).font(.caption).foregroundColor(.secondary)
+                if !WindowTitle.isTrusted {
+                    HStack {
+                        Text("Claude·ChatGPT 앱의 대화 제목을 읽으려면 손쉬운 사용 권한이 필요해요. 권한이 없으면 앱에서 한 대화는 연구로 세지 않아요.")
+                            .font(.caption)
+                        Spacer()
+                        Button("권한 열기") {
+                            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                                NSWorkspace.shared.open(url)
+                            }
+                        }
+                    }
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("내 연구 (AI가 판단할 때 참고)").font(.callout)
+                    TextField("", text: $descriptionDraft, axis: .vertical)
+                        .lineLimit(2...5)
+                    HStack {
+                        Spacer()
+                        Button("적용하고 다시 판단") {
+                            store.rules.researchDescription = descriptionDraft
+                            store.resetVerdicts()
+                        }
+                        .disabled(descriptionDraft == store.rules.researchDescription)
+                    }
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("제목에 들어 있으면 항상 연구 아님 (쉼표로 구분)").font(.callout)
+                    TextField("", text: $keywordsDraft)
+                    HStack {
+                        Spacer()
+                        Button("적용") {
+                            store.rules.nonResearchKeywords = keywordsDraft
+                                .split(separator: ",")
+                                .map { $0.trimmingCharacters(in: .whitespaces) }
+                                .filter { !$0.isEmpty }
+                        }
+                        .disabled(keywordsDraft == store.rules.nonResearchKeywords.joined(separator: ", "))
+                    }
+                }
+                if !store.rules.titleOverrides.isEmpty {
+                    Text("직접 고친 대화").font(.callout)
+                    ForEach(store.rules.titleOverrides.keys.sorted(), id: \.self) { key in
+                        HStack {
+                            Text(key).lineLimit(1).truncationMode(.middle)
+                            Spacer()
+                            Text(store.rules.titleOverrides[key] == true ? "연구" : "연구 아님")
+                                .foregroundColor(.secondary)
+                            Button { store.rules.titleOverrides[key] = nil } label: { Image(systemName: "minus.circle") }
+                                .buttonStyle(.borderless)
+                        }
+                    }
+                }
+            }
+            .onAppear {
+                descriptionDraft = store.rules.researchDescription
+                keywordsDraft = store.rules.nonResearchKeywords.joined(separator: ", ")
             }
 
             Section("연구로 세는 앱") {

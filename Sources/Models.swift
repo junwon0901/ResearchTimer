@@ -34,6 +34,7 @@ struct Segment: Codable {
     var bundleID: String
     var appName: String
     var domain: String?
+    var title: String?    // AI chat title (only recorded for AI apps and sites)
 
     var duration: TimeInterval { max(0, end.timeIntervalSince(start)) }
 }
@@ -43,6 +44,17 @@ struct Rules: Codable, Equatable {
     var apps: [String: Activity]      // bundle ID → activity
     var appNames: [String: String]    // bundle ID → display name
     var domains: [String: Activity]   // domain (including subdomains) → activity
+    /// AI chats: judge each conversation by its title instead of counting all AI time
+    var judgeAITitles = true
+    /// What the user's research is about; given to the on-device model
+    var researchDescription = Rules.defaultDescription
+    /// Titles containing any of these words are never research
+    var nonResearchKeywords = Rules.defaultKeywords
+    /// Per-conversation corrections by the user (title key → research or not)
+    var titleOverrides: [String: Bool] = [:]
+
+    static let defaultDescription = "로봇·머신러닝 연구. 로봇 조작, 시연 데이터, 멀티모달 모델 관련 논문 읽기와 쓰기, 실험 설계와 분석, 연구용 코드, 연구 발표 준비."
+    static let defaultKeywords = ["게임", "공략", "보스", "영화", "드라마", "웹툰", "여행", "맛집", "쇼핑", "심리테스트", "운세"]
 
     static var defaults: Rules {
         let apps: [(String, String, Activity)] = [
@@ -71,6 +83,7 @@ struct Rules: Codable, Equatable {
             ("md.obsidian", "Obsidian", .writing),
             ("com.anthropic.claudefordesktop", "Claude", .ai),
             ("com.openai.chat", "ChatGPT", .ai),
+            ("com.openai.codex", "ChatGPT", .ai),
         ]
         let domains: [(String, Activity)] = [
             // Reading papers
@@ -98,6 +111,20 @@ struct Rules: Codable, Equatable {
         for (id, name, c) in apps { r.apps[id] = c; r.appNames[id] = name }
         for (d, c) in domains { r.domains[d] = c }
         return r
+    }
+}
+
+extension Rules {
+    /// Older rules.json files lack the newer fields; fall back to defaults for them
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        apps = try c.decode([String: Activity].self, forKey: .apps)
+        appNames = try c.decodeIfPresent([String: String].self, forKey: .appNames) ?? [:]
+        domains = try c.decode([String: Activity].self, forKey: .domains)
+        judgeAITitles = try c.decodeIfPresent(Bool.self, forKey: .judgeAITitles) ?? true
+        researchDescription = try c.decodeIfPresent(String.self, forKey: .researchDescription) ?? Rules.defaultDescription
+        nonResearchKeywords = try c.decodeIfPresent([String].self, forKey: .nonResearchKeywords) ?? Rules.defaultKeywords
+        titleOverrides = try c.decodeIfPresent([String: Bool].self, forKey: .titleOverrides) ?? [:]
     }
 }
 

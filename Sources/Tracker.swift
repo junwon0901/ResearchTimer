@@ -129,16 +129,31 @@ final class Tracker: ObservableObject {
         let bid = app.bundleIdentifier ?? "unknown"
         let name = app.localizedName ?? bid
         var domain: String?
+        var pageTitle: String?
         if Browser.readsURL(bid) {
-            domain = URLReader.shared.host(for: bid)
+            let page = URLReader.shared.read(for: bid)
+            domain = page?.host
+            pageTitle = page?.title
             if urlPermissionDenied != URLReader.shared.denied { urlPermissionDenied = URLReader.shared.denied }
         }
 
-        if open, let last = store.today.last, last.bundleID == bid, last.domain == domain {
+        // AI chats: record the conversation title so each chat can be judged on its own.
+        // Titles are only read and stored for AI apps and sites.
+        var title: String?
+        if store.rules.judgeAITitles, store.baseCategory(bundleID: bid, domain: domain) == .ai {
+            if Browser.readsURL(bid) {
+                title = ChatTitle.clean(pageTitle)
+            } else {
+                askAccessibilityOnce()
+                title = ChatTitle.clean(WindowTitle.read(pid: app.processIdentifier))
+            }
+        }
+
+        if open, let last = store.today.last, last.bundleID == bid, last.domain == domain, last.title == title {
             store.today[store.today.count - 1].end = now
         } else {
             close(at: now)
-            store.today.append(Segment(start: now, end: now, bundleID: bid, appName: name, domain: domain))
+            store.today.append(Segment(start: now, end: now, bundleID: bid, appName: name, domain: domain, title: title))
             open = true
         }
 
@@ -148,6 +163,13 @@ final class Tracker: ObservableObject {
         } else {
             state = .other(store.label(of: seg))
         }
+    }
+
+    /// The Claude and ChatGPT apps' chat titles need Accessibility; ask the first time one is used
+    private func askAccessibilityOnce() {
+        guard !WindowTitle.isTrusted, !UserDefaults.standard.bool(forKey: "askedAccessibility") else { return }
+        UserDefaults.standard.set(true, forKey: "askedAccessibility")
+        WindowTitle.requestTrust()
     }
 
     private func close(at t: Date) {
@@ -166,7 +188,8 @@ final class URLReader {
     private var scripts: [String: NSAppleScript] = [:]
     private(set) var denied = false
 
-    func host(for bid: String) -> String? {
+    /// The front tab's host and page title
+    func read(for bid: String) -> (host: String?, title: String?)? {
         guard let script = script(for: bid) else { return nil }
         var err: NSDictionary?
         let out = script.executeAndReturnError(&err)
@@ -175,22 +198,23 @@ final class URLReader {
             return nil
         }
         denied = false
-        guard let s = out.stringValue, let url = URL(string: s) else { return nil }
+        guard out.numberOfItems >= 1, let s = out.atIndex(1)?.stringValue, let url = URL(string: s) else { return nil }
+        let title = out.numberOfItems >= 2 ? out.atIndex(2)?.stringValue : nil
         if url.isFileURL {
-            return url.pathExtension.lowercased() == "pdf" ? Browser.localPDF : nil
+            return (url.pathExtension.lowercased() == "pdf" ? Browser.localPDF : nil, nil)
         }
-        guard var h = url.host?.lowercased() else { return nil }
+        guard var h = url.host?.lowercased() else { return (nil, title) }
         if h.hasPrefix("www.") { h.removeFirst(4) }
-        return h
+        return (h, title)
     }
 
     private func script(for bid: String) -> NSAppleScript? {
         if let s = scripts[bid] { return s }
         let src: String
         if Browser.safari.contains(bid) {
-            src = "tell application id \"\(bid)\" to return URL of front document"
+            src = "tell application id \"\(bid)\" to return {URL of front document, name of front document}"
         } else if Browser.chromium.contains(bid) {
-            src = "tell application id \"\(bid)\" to return URL of active tab of front window"
+            src = "tell application id \"\(bid)\" to return {URL of active tab of front window, title of active tab of front window}"
         } else {
             return nil
         }

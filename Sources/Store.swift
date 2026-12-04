@@ -7,6 +7,7 @@ struct Item: Identifiable {
     let label: String
     let bundleID: String
     let domain: String?
+    let title: String?          // AI chat title, if any
     let category: Activity?
     var seconds: TimeInterval
 
@@ -49,7 +50,7 @@ final class Store: ObservableObject {
     @Published var rules: Rules {
         didSet {
             guard rules != oldValue else { return }
-            categoryCache.removeAll()
+            invalidate()
             saveRules()
         }
     }
@@ -68,6 +69,25 @@ final class Store: ObservableObject {
     private(set) var todayKey: String
     private var pastCache: [String: [Segment]] = [:]
     private var categoryCache: [String: Activity?] = [:]
+    /// On-device model verdicts per chat title key (persisted in verdicts.json)
+    private var verdicts: [String: Bool] = [:]
+    private var inFlight: Set<String> = []
+    /// Research totals of past days; they only change when rules or verdicts change
+    private var totalCache: [String: TimeInterval] = [:]
+
+    private func invalidate() {
+        categoryCache.removeAll()
+        totalCache.removeAll()
+    }
+
+    /// Research total for a day; past days are cached so the per-second menu bar update stays cheap
+    func dayTotal(_ key: String) -> TimeInterval {
+        if key == todayKey { return researchTotal(today) }
+        if let t = totalCache[key] { return t }
+        let t = researchTotal(segments(for: key))
+        totalCache[key] = t
+        return t
+    }
     let dir: URL
     var daysDir: URL { dir.appendingPathComponent("days", isDirectory: true) }
 
@@ -86,6 +106,10 @@ final class Store: ObservableObject {
         let key = Store.key(Date())
         todayKey = key
         today = Store.read(base, key)
+        if let data = try? Data(contentsOf: base.appendingPathComponent("verdicts.json")),
+           let v = try? JSONDecoder().decode([String: Bool].self, from: data) {
+            verdicts = v
+        }
     }
 
     // MARK: - Dates
@@ -164,21 +188,79 @@ final class Store: ObservableObject {
 
     // MARK: - Classification
 
-    func category(bundleID: String, domain: String?) -> Activity? {
-        let k = bundleID + "|" + (domain ?? "")
-        if let hit = categoryCache[k] { return hit }
-        let c: Activity?
+    /// Category from the app and site rules alone, before looking at chat titles
+    func baseCategory(bundleID: String, domain: String?) -> Activity? {
         if Browser.readsURL(bundleID) {
             // Browsers are judged by site only; an unreadable address does not count
-            c = domain.flatMap { domainCategory($0) }
-        } else {
-            c = rules.apps[bundleID]
+            return domain.flatMap { domainCategory($0) }
         }
+        return rules.apps[bundleID]
+    }
+
+    func category(bundleID: String, domain: String?, title: String?) -> Activity? {
+        let k = bundleID + "|" + (domain ?? "") + "|" + (title ?? "")
+        if let hit = categoryCache[k] { return hit }
+        var c = baseCategory(bundleID: bundleID, domain: domain)
+        if c == .ai && rules.judgeAITitles && !isResearchChat(title) { c = nil }
         categoryCache[k] = c
         return c
     }
 
-    func category(of s: Segment) -> Activity? { category(bundleID: s.bundleID, domain: s.domain) }
+    func category(of s: Segment) -> Activity? { category(bundleID: s.bundleID, domain: s.domain, title: s.title) }
+
+    // MARK: - AI chats
+
+    /// Whether an AI chat counts as research. Strict: an unknown topic does not count
+    /// until it is judged. Order: the user's correction, excluded words, the on-device
+    /// model. Without the model, every titled chat that has no excluded word counts.
+    private func isResearchChat(_ title: String?) -> Bool {
+        guard let title else { return false }
+        let key = ChatTitle.key(title)
+        if let o = rules.titleOverrides[key] { return o }
+        if rules.nonResearchKeywords.contains(where: { !$0.isEmpty && key.contains($0.lowercased()) }) { return false }
+        guard OnDeviceModel.isAvailable else { return true }
+        if let v = verdicts[key] { return v }
+        judge(key: key, title: title)
+        return false
+    }
+
+    private func judge(key: String, title: String) {
+        guard !inFlight.contains(key) else { return }
+        inFlight.insert(key)
+        let description = rules.researchDescription
+        Task { @MainActor [weak self] in
+            let v = await OnDeviceModel.isResearch(title: title, description: description) ?? false
+            guard let self else { return }
+            self.inFlight.remove(key)
+            self.verdicts[key] = v
+            self.saveVerdicts()
+            self.invalidate()
+            self.objectWillChange.send()
+        }
+    }
+
+    private func saveVerdicts() {
+        if let data = try? JSONEncoder().encode(verdicts) {
+            try? data.write(to: dir.appendingPathComponent("verdicts.json"), options: .atomic)
+        }
+    }
+
+    /// After the research description changes, judge every chat again
+    func resetVerdicts() {
+        verdicts.removeAll()
+        saveVerdicts()
+        invalidate()
+        objectWillChange.send()
+    }
+
+    /// The user's correction for one conversation
+    func setChat(_ title: String, research: Bool?) {
+        rules.titleOverrides[ChatTitle.key(title)] = research
+    }
+
+    func pendingChats(_ segs: [Segment]) -> Int {
+        Set(segs.compactMap { $0.title }.map(ChatTitle.key).filter { inFlight.contains($0) }).count
+    }
 
     /// The longest matching rule wins (scholar.google.com beats google.com)
     private func domainCategory(_ host: String) -> Activity? {
@@ -190,6 +272,7 @@ final class Store: ObservableObject {
     }
 
     func label(of s: Segment) -> String {
+        if let t = s.title { return t }
         if let d = s.domain { return d }
         if Browser.readsURL(s.bundleID) { return "\(s.appName) (주소 확인 불가)" }
         return s.appName
@@ -218,10 +301,10 @@ final class Store: ObservableObject {
             } else {
                 s.other += d
             }
-            let key = seg.bundleID + "|" + (seg.domain ?? "")
+            let key = seg.bundleID + "|" + (seg.domain ?? "") + "|" + (seg.title ?? "")
             if items[key] == nil {
                 items[key] = Item(id: key, label: label(of: seg), bundleID: seg.bundleID,
-                                  domain: seg.domain, category: c, seconds: 0)
+                                  domain: seg.domain, title: seg.title, category: c, seconds: 0)
             }
             items[key]!.seconds += d
         }
@@ -253,7 +336,7 @@ final class Store: ObservableObject {
         for date in Store.thisWeek() {
             let key = Store.key(date)
             let future = date > todayStart
-            let t = future ? 0 : researchTotal(segments(for: key))
+            let t = future ? 0 : dayTotal(key)
             total += t
             if date >= todayStart { left += 1 }
             days.append(DayTotal(id: key, weekday: Store.weekdayFormatter.string(from: date),
@@ -266,7 +349,7 @@ final class Store: ObservableObject {
     // MARK: - Export
 
     func csv() -> String {
-        var out = "\u{FEFF}date,start,end,seconds,category,app,bundle_id,domain\n"
+        var out = "\u{FEFF}date,start,end,seconds,category,app,bundle_id,domain,chat_title\n"
         let files = (try? FileManager.default.contentsOfDirectory(atPath: daysDir.path)) ?? []
         var keys = Set(files.filter { $0.hasSuffix(".json") }.map { String($0.dropLast(5)) })
         keys.insert(todayKey)
@@ -277,7 +360,7 @@ final class Store: ObservableObject {
             for seg in segments(for: key) where seg.duration >= 1 {
                 let row = [key, tf.string(from: seg.start), tf.string(from: seg.end),
                            String(Int(seg.duration.rounded())), category(of: seg)?.rawValue ?? "none",
-                           seg.appName, seg.bundleID, seg.domain ?? ""]
+                           seg.appName, seg.bundleID, seg.domain ?? "", seg.title ?? ""]
                 out += row.map(Store.csvField).joined(separator: ",") + "\n"
             }
         }

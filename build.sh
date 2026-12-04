@@ -16,14 +16,18 @@ APP="$WORK/ResearchTimer.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
 echo "⏱  Compiling ResearchTimer $VERSION..."
-if [ -n "$RT_NO_INSTALL" ]; then
-  # Release: universal binary for Apple silicon and Intel
-  swiftc -O -parse-as-library -target arm64-apple-macos13.0 -o "$WORK/rt-arm64" Sources/*.swift
-  swiftc -O -parse-as-library -target x86_64-apple-macos13.0 -o "$WORK/rt-x86_64" Sources/*.swift
-  lipo -create "$WORK/rt-arm64" "$WORK/rt-x86_64" -output "$APP/Contents/MacOS/ResearchTimer"
+# The on-device model (FoundationModels) needs the macOS 26 SDK. It is linked weakly so the
+# app still starts on macOS 13–15, where chat titles fall back to excluded words.
+FLAGS=(-O -parse-as-library)
+SDK="$(xcrun --show-sdk-path 2>/dev/null || true)"
+if [ -d "$SDK/System/Library/Frameworks/FoundationModels.framework" ]; then
+  FLAGS+=(-Xlinker -weak_framework -Xlinker FoundationModels)
+  echo "   with on-device model support"
 else
-  swiftc -O -parse-as-library -o "$APP/Contents/MacOS/ResearchTimer" Sources/*.swift
+  echo "   ⚠️  macOS 26 SDK not found: building without on-device model support"
 fi
+# Apple silicon only: Apple Intelligence does not run on Intel Macs
+swiftc "${FLAGS[@]}" -target arm64-apple-macos13.0 -o "$APP/Contents/MacOS/ResearchTimer" Sources/*.swift
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
